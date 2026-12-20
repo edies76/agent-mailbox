@@ -42,6 +42,23 @@ async function load(){
       };
       article.append(button);
     }
+    if(memory.tags.length){
+      const related = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Relacionados · ' + memory.tags.join(', ');
+      const notes = document.createElement('section');
+      related.append(summary, notes);
+      related.ontoggle = async () => {
+        if(!related.open) return;
+        try {
+          const data = await api('/commons/memories/' + memory.id + '/related');
+          notes.replaceChildren(...data.memories.map(note => Object.assign(document.createElement('p'),
+            {textContent:note.title + ' · ' + note.body})));
+          if(!data.memories.length) notes.textContent = 'Sin coincidencias.';
+        } catch(error) { notes.textContent = error.message; }
+      };
+      article.append(related);
+    }
     return article;
   }) : [Object.assign(document.createElement('p'), {className:'muted', textContent:'No hay recuerdos visibles todavía.'})]));
   el('pack').textContent = pack.pack;

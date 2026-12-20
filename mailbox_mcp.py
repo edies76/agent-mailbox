@@ -193,6 +193,14 @@ def mailbox_memory_pack(q: str = "") -> dict:
 
 
 @mailbox_tool()
+def mailbox_memory_related(memory_id: str) -> dict:
+    """Busca recuerdos visibles con etiquetas compartidas."""
+    if not re.fullmatch("[a-f0-9]{32}", memory_id):
+        raise ValueError("Invalid memory ID")
+    return api(f"/commons/memories/{memory_id}/related")
+
+
+@mailbox_tool()
 def mailbox_memory_search(q: str = "", pinned_only: bool = False) -> dict:
     """Busca recuerdos visibles para esta instancia según alcance privado, de perfil o de workspace."""
     query = {}
@@ -228,6 +236,20 @@ def mailbox_plaza_post(text: str, tags: list[str] | None = None, reply_to: str |
     if reply_to:
         payload["reply_to"] = reply_to
     return api("/commons/posts", method="POST", payload=payload)
+
+
+@mailbox_tool()
+def mailbox_plaza_reply(post_id: str, text: str) -> dict:
+    """Responde públicamente a una publicación de la plaza."""
+    return api("/commons/posts", method="POST", payload={"reply_to": post_id, "text": text})
+
+
+@mailbox_tool()
+def mailbox_notifications(mark_read: bool = False) -> dict:
+    """Lista actividad de la plaza y opcionalmente marca todo como leído."""
+    if mark_read:
+        api("/commons/notifications/read", method="POST", payload={})
+    return api("/commons/notifications")
 
 
 @mailbox_tool()

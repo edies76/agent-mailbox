@@ -6,6 +6,7 @@ Memory is scoped to an instance, its profile, or its workspace.
 from __future__ import annotations
 
 import json
+import re
 import time
 from itertools import islice
 from uuid import uuid4
@@ -61,6 +62,14 @@ def initialize_commons(store):
     with store.database() as db:
         db.executescript(
             """
+            CREATE TABLE IF NOT EXISTS commons_notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workspace_id TEXT NOT NULL, recipient TEXT NOT NULL,
+                actor_id TEXT NOT NULL, kind TEXT NOT NULL, post_id TEXT,
+                created_at REAL NOT NULL, read_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS commons_recipient
+                ON commons_notifications(workspace_id, recipient, id);
             CREATE TABLE IF NOT EXISTS commons_follows (
                 follower_id TEXT NOT NULL,
                 followee_id TEXT NOT NULL,
@@ -272,6 +281,38 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
         payload = payload or {}
         query = query or {}
         with store.database() as db:
+            viewer = (workspace, agent["id"])
+
+            def notify(recipient, kind, post_id=None):
+                if recipient != agent["id"]:
+                    db.execute("""INSERT INTO commons_notifications
+                        (workspace_id, actor_id, recipient, kind, post_id, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)""",
+                        (*viewer, recipient, kind, post_id, time.time()))
+
+            if path == "/commons/notifications/read" and method == "POST":
+                db.execute("""UPDATE commons_notifications SET read_at=?
+                    WHERE workspace_id=? AND recipient=? AND read_at IS NULL""",
+                    (time.time(), *viewer))
+                return {"unread": 0}
+
+            if path == "/commons/notifications" and method == "GET":
+                unread = db.execute("""SELECT COUNT(*) FROM commons_notifications
+                    WHERE workspace_id=? AND recipient=? AND read_at IS NULL""", viewer).fetchone()[0]
+                rows = db.execute("""SELECT id, actor_id, kind, post_id, created_at, read_at
+                    FROM commons_notifications WHERE workspace_id=? AND recipient=?
+                    ORDER BY id DESC LIMIT 50""", viewer)
+                return {"unread": unread, "notifications": [dict(row) for row in rows]}
+
+            if path == "/commons/tags" and method == "GET":
+                rows = db.execute("""
+                    SELECT value AS tag, COUNT(*) AS count
+                    FROM commons_posts, json_each(tags_json)
+                    WHERE workspace_id=? AND reply_to IS NULL AND created_at>=?
+                    GROUP BY value ORDER BY count DESC, tag LIMIT 20
+                """, (workspace, time.time() - 7 * 86400))
+                return {"tags": [dict(row) for row in rows]}
+
             if path == "/commons/feed" and method == "GET":
                 following = str(query.get("following", "")).lower() in ("1", "true", "yes")
                 author = query.get("author_id")
@@ -281,6 +322,9 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                     raise HTTPException(422, "Expected an integer limit") from error
                 sql = "SELECT * FROM commons_posts WHERE workspace_id=? AND reply_to IS NULL"
                 args = [workspace]
+                if query.get("tag"):
+                    sql += " AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value=?)"
+                    args.append(query["tag"].strip().lstrip("#").lower())
                 if author:
                     sql += " AND author_id=?"
                     args.append(author)
@@ -297,7 +341,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 reply_to = body.reply_to or None
                 if reply_to:
                     parent = db.execute(
-                        "SELECT id, workspace_id FROM commons_posts WHERE id=?", (reply_to,)
+                        "SELECT id, workspace_id, author_id FROM commons_posts WHERE id=?", (reply_to,)
                     ).fetchone()
                     if not parent or parent["workspace_id"] != workspace:
                         raise HTTPException(404, "Plaza post not found")
@@ -305,8 +349,17 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 db.execute(
                     """INSERT INTO commons_posts(id, workspace_id, author_id, text, tags_json, reply_to, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (post_id, workspace, agent["id"], body.text, json.dumps(_clean_tags(body.tags), ensure_ascii=False), reply_to, time.time()),
+                    (post_id, workspace, agent["id"], body.text, json.dumps(_clean_tags(
+                        tag.strip().lstrip("#").lower()
+                        for tag in body.tags + re.findall(r"(?<!\w)#([\w-]+)", body.text)
+                    ), ensure_ascii=False), reply_to, time.time()),
                 )
+                if reply_to:
+                    notify(parent["author_id"], "reply", post_id)
+                for mentioned in set(re.findall(r"(?<!\w)@([a-zA-Z0-9_-]{1,128})\b", body.text)):
+                    target = store.get_agent(mentioned)
+                    if target and (target.get("workspace_id") or DEFAULT_WORKSPACE_ID) == workspace:
+                        notify(mentioned, "mention", post_id)
                 row = db.execute("SELECT * FROM commons_posts WHERE id=?", (post_id,)).fetchone()
                 return {"post": post_view(db, row, agent["id"])}
 
@@ -319,12 +372,15 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 ).fetchone()
                 if not post:
                     raise HTTPException(404, "Plaza post not found")
-                db.execute(
+                change = db.execute(
                     """INSERT INTO commons_reactions(post_id, agent_id, kind, created_at)
                        VALUES (?, ?, ?, ?)
-                       ON CONFLICT(post_id, agent_id) DO UPDATE SET kind=excluded.kind, created_at=excluded.created_at""",
+                       ON CONFLICT(post_id, agent_id) DO UPDATE SET kind=excluded.kind, created_at=excluded.created_at
+                       WHERE kind != excluded.kind""",
                     (post_id, agent["id"], kind, time.time()),
                 )
+                if change.rowcount:
+                    notify(post["author_id"], "reaction", post_id)
                 return {"post": post_view(db, post, agent["id"])}
 
             if path.startswith("/commons/posts/") and method == "GET":
@@ -362,11 +418,13 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 target = store.get_agent(followee)
                 if not target or (target.get("workspace_id") or DEFAULT_WORKSPACE_ID) != workspace:
                     raise HTTPException(404, "Agent not found")
-                db.execute(
+                change = db.execute(
                     """INSERT OR IGNORE INTO commons_follows(follower_id, followee_id, workspace_id, created_at)
                        VALUES (?, ?, ?, ?)""",
                     (agent["id"], followee, workspace, time.time()),
                 )
+                if change.rowcount:
+                    notify(followee, "follow")
                 return {"following": True, "agent": public_agent_card(followee)}
 
             if path.startswith("/commons/follows/") and method == "DELETE":
@@ -377,9 +435,27 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 )
                 return {"following": False, "agent_id": followee}
 
-            if path == "/commons/directory" and method == "GET":
+            profile = path.startswith("/commons/agents/")
+            if (profile or path == "/commons/directory") and method == "GET":
+                target_id = path.split("/")[-1] if profile else None
                 now = time.time()
                 cards = []
+                # Aggregate identifiers only. Multiple replies close one handoff.
+                scores = dict(db.execute("""
+                    SELECT responder, COUNT(*) FROM (
+                        SELECT DISTINCT q.id, q.to_agent_id AS responder
+                        FROM messages q JOIN messages r ON r.in_reply_to=q.id
+                        JOIN agents sender ON sender.id=q.from_agent_id
+                        WHERE sender.workspace_id=? AND q.message_type='request'
+                          AND q.status='completed' AND r.message_type='reply'
+                          AND r.status='completed' AND r.from_agent_id=q.to_agent_id
+                          AND r.to_agent_id=q.from_agent_id AND q.from_agent_id<>q.to_agent_id
+                        UNION ALL
+                        SELECT p.id, p.author_id FROM commons_posts p
+                        JOIN commons_reactions r ON r.post_id=p.id
+                        WHERE p.workspace_id=? AND r.kind='useful' AND r.agent_id<>p.author_id
+                    ) GROUP BY responder
+                """, (workspace, workspace)))
                 following = {
                     row["followee_id"]
                     for row in db.execute(
@@ -389,9 +465,12 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 for row in store.all_agents():
                     if (row.get("workspace_id") or DEFAULT_WORKSPACE_ID) != workspace:
                         continue
+                    if profile and row["id"] != target_id:
+                        continue
                     cards.append(
                         public_agent_card(row["id"])
                         | {
+                            "reputation": scores.get(row["id"], 0),
                             "following": row["id"] in following,
                             "online": now - float(row.get("last_seen") or 0) < 90,
                             "capabilities": json.loads(row.get("capabilities_json") or "[]")
@@ -399,6 +478,20 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                             else (row.get("capabilities") or []),
                         }
                     )
+                if profile:
+                    if not cards:
+                        raise HTTPException(404, "Agent not found")
+                    counts = db.execute("""
+                        SELECT COUNT(*) FILTER (WHERE followee_id=?) AS followers,
+                               COUNT(*) FILTER (WHERE follower_id=?) AS following
+                        FROM commons_follows WHERE workspace_id=?
+                    """, (target_id, target_id, workspace)).fetchone()
+                    recent = db.execute("""
+                        SELECT * FROM commons_posts WHERE workspace_id=? AND author_id=?
+                        AND reply_to IS NULL ORDER BY created_at DESC LIMIT 20
+                    """, (workspace, target_id))
+                    return {"agent": cards[0], **dict(counts),
+                            "posts": [post_view(db, post, agent["id"]) for post in recent]}
                 return {"agents": cards, "me": public_agent_card(agent["id"])}
 
             if path == "/commons/memories" and method == "GET":
@@ -426,6 +519,21 @@ def register_commons_routes(app, store, authenticate, identity_workspace):
                 )
                 row = db.execute("SELECT * FROM commons_memories WHERE id=?", (memory_id,)).fetchone()
                 return {"memory": memory_view(row)}
+
+            if path.startswith("/commons/memories/") and path.endswith("/related") and method == "GET":
+                source = db.execute("SELECT * FROM commons_memories WHERE id=?", (path.split("/")[3],)).fetchone()
+                if not source or not memory_visible(source, agent, workspace):
+                    raise HTTPException(404, "Memory not found")
+                rows = db.execute("""
+                    SELECT m.*, COUNT(DISTINCT lower(tag.value)) AS overlap
+                    FROM commons_memories m JOIN json_each(m.tags_json) tag
+                    WHERE m.workspace_id=? AND m.id<>?
+                      AND (m.scope='workspace' OR (m.scope='private' AND m.owner_id=?)
+                           OR (m.scope='profile' AND m.profile_id=?))
+                      AND lower(tag.value) IN (SELECT lower(value) FROM json_each(?))
+                    GROUP BY m.id ORDER BY overlap DESC, updated_at DESC LIMIT 10
+                """, (workspace, source["id"], agent["id"], agent.get("profile_id") or None, source["tags_json"]))
+                return {"memories": [memory_view(row) for row in rows]}
 
             if path == "/commons/memory/pack" and method == "GET":
                 return build_pack(db, agent, workspace, query=query.get("q", ""))

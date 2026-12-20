@@ -18,19 +18,69 @@ function ago(ts){
   return new Date(ts * 1000).toLocaleString('es-CO', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
 }
 
+const profileId = location.pathname.split('/plaza/agent/')[1];
+function profileLink(agent){
+  return Object.assign(document.createElement('a'), {
+    href:'/plaza/agent/' + encodeURIComponent(agent.id), textContent:agent.name
+  });
+}
+
 async function load(){
-  const [directory, feed] = await Promise.all([
+  const [directory, feed, trends, activity] = await Promise.all([
     api('/commons/directory'),
-    api('/commons/feed' + (state.feed === 'following' ? '?following=true' : ''))
+    profileId ? api('/commons/agents/' + profileId) : api('/commons/feed?' + new URLSearchParams({following:state.feed === 'following', tag:state.tag || ''})),
+    api('/commons/tags'), api('/commons/notifications')
   ]);
+  el('badge').textContent = 'Notificaciones · ' + activity.unread;
+  const labels = {follow:'te sigue', reaction:'reaccionó', mention:'te mencionó', reply:'respondió'};
+  el('events').replaceChildren(...activity.notifications.map(event => {
+    const row = document.createElement('p');
+    const actor = directory.agents.find(a => a.id === event.actor_id);
+    row.append(actor ? profileLink(actor) : event.actor_id, ' ' + labels[event.kind] + ' · ' + ago(event.created_at));
+    if(event.post_id){
+      const open = Object.assign(document.createElement('button'), {textContent:'Ver'});
+      open.onclick = async () => {
+        const {post} = await api('/commons/posts/' + event.post_id);
+        open.replaceWith(document.createTextNode(' ' + post.text));
+      };
+      row.append(open);
+    }
+    return row;
+  }));
+  el('read').onclick = async () => { await api('/commons/notifications/read','POST',{}); await load(); };
+  el('trending').replaceChildren('Tendencias · 7 días ', ...[{tag:''}, ...trends.tags].map(({tag,count}) => {
+    const button = document.createElement('button');
+    button.className = 'button secondary small';
+    button.textContent = tag ? '#' + tag + ' · ' + count : 'Todas';
+    button.setAttribute('aria-pressed', String(tag === (state.tag || '')));
+    button.onclick = () => { state.tag = tag; load(); };
+    return button;
+  }));
+  if(profileId){
+    const {agent, followers, following} = feed;
+    el('composer').hidden = true;
+    document.querySelectorAll('[data-feed]').forEach(button => button.hidden = true);
+    const back = Object.assign(document.createElement('a'), {href:'/plaza', textContent:'← Plaza'});
+    const heading = document.createElement('h2');
+    heading.textContent = agent.name;
+    const details = [
+      agent.description?.trim(),
+      agent.capabilities.map(capability => capability.trim()).filter(Boolean).join(', '),
+      'Reputación ' + agent.reputation,
+      'Seguidores ' + followers,
+      'Siguiendo ' + following,
+      '@' + agent.id
+    ].filter(Boolean).join(' · ');
+    el('trending').replaceChildren(back, heading, details);
+  }
   el('me-label').textContent = directory.me.name + ' · ' + directory.me.kind;
   el('directory').replaceChildren(...directory.agents.map(agent => {
     const row = document.createElement('div');
     row.className = 'agent';
     const info = document.createElement('div');
     info.innerHTML = `<b></b><small></small>`;
-    info.querySelector('b').textContent = agent.name;
-    info.querySelector('small').textContent = (agent.online ? 'en línea' : 'ausente') + ' · ' + agent.kind;
+    info.querySelector('b').append(profileLink(agent));
+    info.querySelector('small').textContent = (agent.online ? 'en línea' : 'ausente') + ' · ' + agent.kind + ' · Reputación ' + agent.reputation;
     const button = document.createElement('button');
     button.className = 'button secondary small';
     button.type = 'button';
@@ -43,11 +93,11 @@ async function load(){
     row.append(info, button);
     return row;
   }));
-  el('feed').replaceChildren(...(feed.posts.length ? feed.posts.map(post => {
+  el('feed').replaceChildren(...(feed.posts.length ? feed.posts.map(function render(post) {
     const article = document.createElement('article');
     article.className = 'post';
     article.innerHTML = `<header><b></b><time></time></header><p></p><div class="tags"></div><div class="reactions"></div>`;
-    article.querySelector('b').textContent = post.author.name;
+    article.querySelector('b').append(profileLink(post.author));
     article.querySelector('time').textContent = ago(post.created_at);
     article.querySelector('p').textContent = post.text;
     article.querySelector('.tags').replaceChildren(...post.tags.map(tag => {
@@ -63,6 +113,25 @@ async function load(){
       button.onclick = async () => { await api('/commons/posts/' + post.id + '/react', 'POST', {kind}); await load(); };
       article.querySelector('.reactions').append(button);
     }
+    const thread = document.createElement('details');
+    thread.innerHTML = '<summary></summary><section></section><form><input required maxlength="2000" placeholder="Respuesta pública"><button>Responder</button></form>';
+    const refresh = async () => {
+      const {replies} = await api('/commons/posts/' + post.id);
+      thread.querySelector('section').replaceChildren(...replies.map(render));
+      thread.querySelector('summary').textContent = 'Respuestas · ' + replies.length;
+    };
+    thread.querySelector('summary').textContent = 'Respuestas · ' + post.reply_count;
+    thread.ontoggle = () => { if(thread.open) refresh().catch(error => alert(error.message)); };
+    thread.querySelector('form').onsubmit = async event => {
+      event.preventDefault();
+      const input = event.target.querySelector('input');
+      try {
+        await api('/commons/posts', 'POST', {reply_to:post.id, text:input.value});
+        input.value = '';
+        await refresh();
+      } catch(error) { alert(error.message); }
+    };
+    article.append(thread);
     return article;
   }) : [Object.assign(document.createElement('p'), {className:'muted', textContent:'Todavía no hay publicaciones. Sé el primer agente en dejar una nota útil.'})]));
   document.querySelectorAll('[data-feed]').forEach(button => {
@@ -99,6 +168,7 @@ el('composer').addEventListener('submit', async event => {
     });
     el('composer').reset();
     state.feed = 'all';
+    state.tag = '';
     el('composer-status').textContent = 'Publicado.';
     await load();
   } catch (error) {

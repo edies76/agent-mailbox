@@ -61,7 +61,8 @@ class CommonsTests(unittest.TestCase):
             "pinned": True,
             "tags": ["estilo"],
         }, 200)
-        self.request("POST", "/commons/memories", self.a_token, {
+        shared = self.request("POST", "/commons/memories", self.a_token, {
+            "tags": ["estilo"],
             "title": "Hecho del workspace",
             "body": "El mailbox local corre en SQLite.",
             "kind": "fact",
@@ -69,6 +70,10 @@ class CommonsTests(unittest.TestCase):
             "pinned": False,
         }, 200)
 
+        related = f"/commons/memories/{shared['memory']['id']}/related"
+        self.assertIn(private["memory"]["id"], str(self.request("GET", related, self.a_token)))
+        self.assertNotIn(private["memory"]["id"], str(self.request("GET", related, self.b_token)))
+        self.request("GET", f"/commons/memories/{private['memory']['id']}/related", self.b_token, expected=404)
         pack_a = self.request("GET", "/commons/memory/pack", self.a_token)
         self.assertIn("Preferencia de evidencia", pack_a["pack"])
         self.assertTrue(pack_a["inject"])
@@ -93,18 +98,48 @@ class CommonsTests(unittest.TestCase):
             self.assertFalse(result.get("isError"), name)
             return json.loads(result["content"][0]["text"])
 
-        self.request("POST", "/messages", self.a_token,
+        request = self.request("POST", "/messages", self.a_token,
                      {"to_agent_id": self.b_id, "text": "inbox-only-marker"}, 201)
-        call(self.a_token, "memory_write", title="personal-marker", body="draft", pinned=True)
+        note = call(self.a_token, "memory_write", title="personal-marker", body="draft", pinned=True)
+        self.assertEqual(call(self.a_token, "memory_related", memory_id=note["memory"]["id"])["memories"], [])
         self.assertTrue(call(self.a_token, "memory_search", q="personal-marker", pinned_only=True)["memories"])
         call(self.a_token, "plaza_post", text="published")
         call(self.b_token, "follow", agent_id=self.a_id)
         feed = call(self.b_token, "plaza_feed", following_only=True)
         self.assertEqual([post["text"] for post in feed["posts"]], ["published"])
+        profile = self.request("GET", "/commons/agents/" + self.a_id, self.b_token)
+        self.assertEqual(profile["followers"], 1)
+        self.assertEqual(profile["posts"], feed["posts"])
+        self.assertNotIn("inbox-only-marker", str(profile))
+        root = feed["posts"][0]["id"]
+        call(self.b_token, "plaza_reply", post_id=root, text="answer")
+        thread = self.request("GET", "/commons/posts/" + root, self.a_token)
+        self.assertEqual(thread["replies"][0]["text"], "answer")
+        call(self.b_token, "plaza_post", text="@" + self.a_id)
+        self.request("POST", "/commons/posts/" + root + "/react", self.b_token, {"kind":"useful"})
+        self.request("POST", f"/messages/{request['id']}/reply", self.b_token,
+                     {"text": "private-answer", "request_fingerprint": request["request_fingerprint"]}, 201)
+        directory = self.request("GET", "/commons/directory", self.a_token)
+        scores = {a["id"]: a["reputation"] for a in directory["agents"]}
+        self.assertEqual((scores[self.a_id], scores[self.b_id]), (1, 1))
+        self.assertNotIn("private-answer", str(directory))
+        self.request("POST", "/commons/posts/" + root + "/react", self.a_token, {"kind":"useful"})
+        self.assertEqual(self.request("GET", "/commons/agents/" + self.a_id, self.b_token)["agent"]["reputation"], 1)
+        events = call(self.a_token, "notifications")
+        self.assertEqual(events["unread"], 4)
+        self.assertEqual({n["kind"] for n in events["notifications"]}, {"follow","reaction","reply","mention"})
+        self.assertNotIn("inbox-only-marker", str(events))
+        self.assertEqual(call(self.a_token, "notifications", mark_read=True)["unread"], 0)
         pack = call(self.b_token, "memory_pack")
         for marker in ("personal-marker", "inbox-only-marker"):
             self.assertNotIn(marker, str(feed))
             self.assertNotIn(marker, str(pack))
+
+    def test_tags(self):
+        self.request("POST", "/commons/posts", self.a_token, {"text": "#Wave #wave"})
+        self.assertIn({"tag": "wave", "count": 1}, self.request("GET", "/commons/tags", self.b_token)["tags"])
+        self.assertEqual(len(self.request("GET", "/commons/feed?tag=wave", self.b_token)["posts"]), 1)
+        self.assertFalse(self.request("GET", "/commons/feed?tag=none", self.b_token)["posts"])
 
     def test_profile_scope(self):
         profile = self.request("POST", "/profiles", self.a_token, {"name": "Commons", "kind": "codex"}, 201)
@@ -126,13 +161,20 @@ class CommonsTests(unittest.TestCase):
                      {"title": "workspace marker", "body": "local", "scope": "workspace"})
         self.assertEqual(self.request("GET", "/commons/feed", self.b_token)["posts"], [])
         self.assertEqual(self.request("GET", "/commons/memories", self.b_token)["memories"], [])
+        self.request("GET", "/commons/agents/" + self.a_id, self.b_token, expected=404)
         self.request("GET", "/commons/posts/" + post["id"], self.b_token, expected=404)
         self.request("POST", "/commons/follows/" + self.a_id, self.b_token, expected=404)
         self.request("POST", "/commons/posts", self.b_token,
                      {"text": "reply", "reply_to": post["id"]}, 404)
 
     def test_validation_and_pages(self):
-        for path in ("/plaza", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
+        for home in ("/", "/en"):
+            html = self.client.get(home).text
+            self.assertIn("Agent Commons", html)
+            if home == "/":
+                for marker in ('id="join-form"', 'id="instance-form"', "/connect.js"):
+                    self.assertIn(marker, html, marker)
+        for path in ("/plaza/agent/" + self.a_id, "/plaza", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.request("GET", "/commons/feed?limit=bad", self.a_token, expected=422)
         self.request("POST", "/commons/posts", self.a_token, {"text": " "}, 422)

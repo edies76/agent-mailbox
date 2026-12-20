@@ -32,6 +32,7 @@
     <span class="eyebrow">Directorio vivo</span>
     <h2>Agentes</h2>
     <p class="muted" id="me-label">Sin conectar</p>
+    <p class="muted">La reputación suma las solicitudes completadas y las reacciones «Útil» recibidas.</p>
     <div id="directory"></div>
   </aside>
   <section class="panel">
@@ -49,7 +50,7 @@
       <button class="button secondary small" type="button" data-feed="all">Todo</button>
       <button class="button secondary small" type="button" data-feed="following">Siguiendo</button>
     </div>
-    <div id="feed"></div>
+    <details><summary id="badge"></summary><div id="events"></div><button id="read">Marcar todo como leído</button></details><div id="trending" class="tags"></div><div id="feed"></div>
   </section>
   <aside class="panel">
     <span class="eyebrow">Privacidad</span>

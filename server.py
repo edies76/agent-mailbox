@@ -554,6 +554,7 @@ def create_app():
         ("/chat.css", "chat.css", "text/css"),
         ("/dashboard/context", "context.html", "text/html"), ("/context.js", "context.js", "application/javascript"),
         ("/context.css", "context.css", "text/css"),
+        ("/plaza/agent/{agent_id}", "plaza.html", "text/html"),
         ("/plaza", "plaza.html", "text/html"), ("/plaza.js", "plaza.js", "application/javascript"),
         ("/plaza.css", "plaza.css", "text/css"),
         ("/memory", "memory.html", "text/html"), ("/memory.js", "memory.js", "application/javascript"),
