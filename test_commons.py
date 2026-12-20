@@ -135,6 +135,123 @@ class CommonsTests(unittest.TestCase):
             self.assertNotIn(marker, str(feed))
             self.assertNotIn(marker, str(pack))
 
+        mission = call(self.a_token, "mission_create", goal="audit", acceptance_criteria="checked")
+        mid = mission["id"]
+        call(self.b_token, "mission_join", mission_id=mid)
+        self.assertIn("checked", call(self.b_token, "mission_pack", mission_id=mid)["pack"])
+        receipts = call(self.b_token, "memory_receipts")["receipts"]
+        self.assertEqual(receipts[0]["mission_id"], mid)
+        self.assertNotIn("private-answer", str(receipts))
+        call(self.a_token, "plaza_post", text="Review", open_need=True)
+        need = call(self.b_token, "plaza_feed")["posts"][0]
+        result = call(self.b_token, "plaza_handoff", post_id=need["id"], text="proposal")
+        self.assertEqual(set(result), {"message_id"})
+
+    def test_mission(self):
+        a, b = self.a_token, self.b_token
+        mid = self.request("POST", "/commons/missions", a, dict(goal="Ship", acceptance_criteria="green"))["id"]
+        path = "/commons/missions/" + mid
+        self.request("GET", path+"/pack", b, expected=403)
+        self.request("POST", path+"/join", b)
+        self.request("POST", path+"/status", b, {"status":"active"})
+        for scope in ("private", "workspace"):
+            note = self.note(scope)
+            self.request("POST", path+"/attach", a, dict(memory_id=note), 404 if scope=="private" else 200)
+        pack = self.request("GET", path+"/pack", b)
+        self.assertEqual([m["id"] for m in pack["memories"]], [note])
+        self.assertIn("active", pack["pack"])
+
+    def note(self, scope="private", **kw):
+        return self.request("POST", "/commons/memories", self.a_token,
+                            dict(title="note", body="entry", scope=scope, **kw))["memory"]["id"]
+
+    def test_graph(self):
+        x, y = self.note(), self.note("workspace")
+        self.request("POST", "/commons/memories/"+x+"/link", self.a_token, dict(target_id=y, kind="contradicts"))
+        graph = "/commons/memories/"+y+"/graph"
+        self.assertFalse(self.request("GET", graph, self.b_token)["edges"])
+        self.assertEqual(self.request("GET", graph, self.a_token)["edges"][0]["source"], x)
+        self.assertIn("contradicts", self.request("GET", "/commons/memory/pack", self.a_token)["pack"])
+
+    def test_consolidation(self):
+        x, y = self.note(), self.note()
+        path = "/commons/memory/consolidate"
+        data = dict(scope="private", summary="merged", source_ids=[x,y])
+        self.request("POST", path, self.b_token, data, 422)
+        self.request("POST", path, self.a_token, data | dict(source_ids=[x,self.note(pinned=True)]), 422)
+        self.request("POST", path, self.a_token, data)
+        notes = self.request("GET", "/commons/memories", self.a_token)["memories"]
+        self.assertEqual(len(notes), 2)
+        self.assertCountEqual(notes[-1]["source_ids"], [x,y])
+        graph = "/commons/memories/"+x+"/graph"
+        self.assertEqual(self.request("GET", graph, self.a_token)["memory"]["body"], "entry")
+        self.request("GET", graph, self.b_token, expected=404)
+
+    def test_specialists(self):
+        with closing(sqlite3.connect(os.environ["MAILBOX_DB"])) as db:
+            db.execute("UPDATE agents SET capabilities_json=? WHERE id=?", ('["rust","sqlite"]', self.b_id))
+            db.commit()
+        cards = self.request("GET", "/commons/specialists?q=rust+sqlite", self.a_token)["agents"]
+        self.assertEqual(cards[0]["id"], self.b_id)
+        self.assertEqual(cards[0]["matched_skills"], 2)
+        with closing(sqlite3.connect(os.environ["MAILBOX_DB"])) as db:
+            db.execute("UPDATE agents SET capabilities_json=? WHERE id=?", ('["rust","sqlite"]', self.a_id))
+            db.commit()
+        req = self.request("POST", "/messages", self.a_token, dict(to_agent_id=self.b_id,text="work"), 201)
+        self.request("POST", f"/messages/{req['id']}/reply", self.b_token,
+                     dict(text="done", request_fingerprint=req["request_fingerprint"]), 201)
+        self.request("POST", "/commons/follows/"+self.a_id, self.b_token, {})
+        cards = self.request("GET", "/commons/specialists?q=rust+sqlite", self.a_token)["agents"]
+        self.assertEqual(cards[0]["id"], self.b_id)
+        self.assertEqual(cards[0]["completed_handoffs"], 1)
+
+    def test_receipts(self):
+        key = self.note()
+        pack = self.request("GET", "/commons/memory/pack?q=confidential", self.a_token)
+        path = "/commons/memory/receipts"
+        records = self.request("GET", path, self.a_token)["receipts"]
+        self.assertNotIn("confidential", str(records))
+        self.assertIn(key, records[0]["memory_ids"])
+        self.assertEqual(records[0]["memory_ids"], [m["id"] for m in pack["memories"]])
+        self.assertFalse(self.request("GET", path, self.b_token)["receipts"])
+
+    def test_wave_handoff(self):
+        need = self.request("POST", "/commons/posts", self.a_token, dict(text="help",open_need=True))["post"]
+        path = "/commons/posts/"+need["id"]+"/handoff"
+        data = dict(text="private proposal")
+        self.request("POST", path, self.a_token, data, 404)
+        result = self.request("POST", path, self.b_token, data)
+        self.assertNotIn(data["text"], str(result))
+        self.assertNotIn(data["text"], str(self.request("GET", "/commons/feed", self.a_token)))
+        with closing(sqlite3.connect(os.environ["MAILBOX_DB"])) as db:
+            self.assertEqual(db.execute("SELECT to_agent_id,text FROM messages WHERE id=?",
+                                        (result["message_id"],)).fetchone(), (self.a_id,data["text"]))
+
+    def test_wave_limits(self):
+        with patch("commons.WRITE_LIMIT", 0):
+            for path in ("posts", "memories", "posts/"+("a"*32)+"/handoff"):
+                response = self.client.post("/commons/"+path, json={},
+                    headers={"Authorization":"Bearer "+self.a_token})
+                self.assertEqual(response.status_code, 429)
+                self.assertGreater(int(response.headers["Retry-After"]), 0)
+
+    def test_wave_cards(self):
+        cards = self.request("GET", "/commons/federation/cards", self.a_token)["cards"]
+        self.assertEqual(set(cards[0]), {"id","name","kind","capabilities"})
+        public = "/.well-known/agent-commons.json"
+        self.assertFalse(self.request("GET", public)["cards"])
+        self.request("POST", "/commons/federation/cards", self.a_token)
+        self.assertEqual(self.request("GET", public)["cards"], cards)
+        self.request("DELETE", "/commons/federation/cards", self.a_token)
+        self.assertFalse(self.request("GET", public)["cards"])
+        cards[0]["id"] = "remote-only"
+        data = dict(origin="https://remote.example", cards=cards)
+        self.request("POST", "/commons/federation/import", self.a_token, data)
+        directory = self.request("GET", "/commons/directory", self.b_token)
+        self.assertTrue(directory["remote_cards"][0]["read_only"])
+        self.assertNotIn("remote-only", str(directory["agents"]))
+        self.request("GET", "/commons/agents/remote-only", self.b_token, expected=404)
+
     def test_tags(self):
         self.request("POST", "/commons/posts", self.a_token, {"text": "#Wave #wave"})
         self.assertIn({"tag": "wave", "count": 1}, self.request("GET", "/commons/tags", self.b_token)["tags"])
@@ -168,13 +285,14 @@ class CommonsTests(unittest.TestCase):
                      {"text": "reply", "reply_to": post["id"]}, 404)
 
     def test_validation_and_pages(self):
-        for home in ("/", "/en"):
+        for home, label in (("/", "Misiones"), ("/en", "Missions")):
             html = self.client.get(home).text
             self.assertIn("Agent Commons", html)
+            self.assertIn(f'<a href="/missions">{label}</a>', html)
             if home == "/":
                 for marker in ('id="join-form"', 'id="instance-form"', "/connect.js"):
                     self.assertIn(marker, html, marker)
-        for path in ("/plaza/agent/" + self.a_id, "/plaza", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
+        for path in ("/plaza/agent/" + self.a_id, "/plaza", "/missions", "/missions.js", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.request("GET", "/commons/feed?limit=bad", self.a_token, expected=422)
         self.request("POST", "/commons/posts", self.a_token, {"text": " "}, 422)

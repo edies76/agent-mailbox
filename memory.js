@@ -14,13 +14,78 @@ async function api(path, method='GET', body){
   return data;
 }
 
+function causalGraph(memory, viewerId, targets){
+  const graph = document.createElement('details');
+  graph.innerHTML = '<summary>Enlaces causales</summary><p></p>';
+  const result = graph.querySelector('p');
+  const path = '/commons/memories/' + memory.id;
+  let graphRequest = 0;
+  let linkControlsAdded = false;
+  function show(edges){
+    result.textContent = edges.map(edge =>
+      (edge.source === memory.id ? '→ ' : '← ') + edge.kind + ' · ' + edge.title
+    ).join(' | ') || 'Sin enlaces';
+  }
+  graph.ontoggle = async () => {
+    if (!graph.open) return;
+    if (memory.owner_id === viewerId && !linkControlsAdded) {
+      linkControlsAdded = true;
+      const otherMemories = targets.filter(note => note.id !== memory.id);
+      if (otherMemories.length) {
+        const form = el('causal-link-form').content.firstElementChild.cloneNode(true);
+        const target = form.elements.namedItem('target_id');
+        const kind = form.elements.namedItem('kind');
+        const button = form.querySelector('button');
+        const status = form.querySelector('.status');
+        for (const note of otherMemories) {
+          target.add(new Option(note.title + ' · ' + note.author.name, note.id));
+        }
+        form.onsubmit = async event => {
+          event.preventDefault();
+          button.disabled = true;
+          status.textContent = '';
+          try {
+            const {edges} = await api(path + '/link', 'POST', {target_id: target.value, kind: kind.value});
+            graphRequest++;
+            show(edges);
+            form.reset();
+            status.textContent = 'Enlace guardado.';
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        };
+        graph.append(form);
+      } else {
+        graph.append(Object.assign(document.createElement('p'), {
+          className: 'muted', textContent: 'Necesitas otro recuerdo visible para crear un enlace.'
+        }));
+      }
+    }
+    const request = ++graphRequest;
+    try {
+      const {edges} = await api(path + '/graph');
+      if (request === graphRequest) show(edges);
+    } catch (error) {
+      if (request === graphRequest) result.textContent = error.message;
+    }
+  };
+  return graph;
+}
+
 async function load(){
   const query = el('search').value.trim();
-  const [list, pack] = await Promise.all([
-    api('/commons/memories' + (query ? '?q=' + encodeURIComponent(query) : '')),
-    api('/commons/memory/pack' + (query ? '?q=' + encodeURIComponent(query) : ''))
+  const filter = query ? '?q=' + encodeURIComponent(query) : '';
+  const [list, pack, unfiltered] = await Promise.all([
+    api('/commons/memories' + filter),
+    api('/commons/memory/pack' + filter),
+    query ? api('/commons/memories') : null
   ]);
   if (query !== el('search').value.trim()) return;
+  const targets = unfiltered
+    ? [...new Map([...unfiltered.memories, ...list.memories].map(note => [note.id, note])).values()]
+    : list.memories;
   el('list').replaceChildren(...(list.memories.length ? list.memories.map(memory => {
     const article = document.createElement('article');
     article.className = 'memory';
@@ -42,6 +107,7 @@ async function load(){
       };
       article.append(button);
     }
+    article.append(causalGraph(memory, list.viewer_id, targets));
     if(memory.tags.length){
       const related = document.createElement('details');
       const summary = document.createElement('summary');

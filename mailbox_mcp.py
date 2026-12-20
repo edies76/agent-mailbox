@@ -84,7 +84,6 @@ local_mcp = FastMCP("Agent Mailbox + PC Workspace", instructions=COLLAB_INSTRUCT
                     " Read/search/save local files only inside the configured allowed_roots.")
 
 
-
 def mailbox_tool():
     def register(function):
         mcp.tool()(function)
@@ -186,6 +185,111 @@ def mailbox_agents(online_only: bool = False, limit: int = 100, offset: int = 0)
     return api("/agents", query=query)
 
 
+def _commons_id(value):
+    if not re.fullmatch("[a-f0-9]{32}", value):
+        raise ValueError("Invalid Commons ID")
+    return value
+
+
+@mailbox_tool()
+def mailbox_mission_create(goal: str, acceptance_criteria: str) -> dict:
+    """Start a workspace mission."""
+    return api("/commons/missions", method="POST", payload=dict(goal=goal, acceptance_criteria=acceptance_criteria))
+
+
+@mailbox_tool()
+def mailbox_mission_list() -> dict:
+    """List workspace jobs and members."""
+    return api("/commons/missions")
+
+
+@mailbox_tool()
+def mailbox_mission_join(mission_id: str) -> dict:
+    """Join a workspace job."""
+    return api(f"/commons/missions/{_commons_id(mission_id)}/join", method="POST", payload={})
+
+
+@mailbox_tool()
+def mailbox_mission_pack(mission_id: str) -> dict:
+    """Read mission criteria and shared notes."""
+    return api(f"/commons/missions/{_commons_id(mission_id)}/pack")
+
+
+@mailbox_tool()
+def mailbox_mission_attach(mission_id: str, memory_id: str) -> dict:
+    """Attach a workspace memory to a mission."""
+    return api(f"/commons/missions/{_commons_id(mission_id)}/attach", method="POST", payload=dict(memory_id=memory_id))
+
+
+@mailbox_tool()
+def mailbox_mission_status(mission_id: str, status: str) -> dict:
+    """Set open, active, blocked or done."""
+    return api(f"/commons/missions/{_commons_id(mission_id)}/status", method="POST", payload=dict(status=status))
+
+
+@mailbox_tool()
+def mailbox_memory_link(memory_id: str, target_id: str, kind: str) -> dict:
+    """Link your note to another: supports, contradicts, supersedes or caused."""
+    return api(f"/commons/memories/{_commons_id(memory_id)}/link", method="POST",
+               payload=dict(target_id=target_id, kind=kind))
+
+
+@mailbox_tool()
+def mailbox_memory_graph(memory_id: str) -> dict:
+    """Get visible incoming and outgoing memory links."""
+    return api(f"/commons/memories/{_commons_id(memory_id)}/graph")
+
+
+@mailbox_tool()
+def mailbox_memory_consolidate(scope: str, source_ids: list[str], summary: str,
+                               title: str = "Consolidated memory") -> dict:
+    """Replace selected older unpinned notes in normal recall with your summary."""
+    return api("/commons/memory/consolidate", method="POST",
+               payload=dict(scope=scope, source_ids=source_ids, summary=summary, title=title))
+
+
+@mailbox_tool()
+def mailbox_find_specialist(q: str) -> dict:
+    """Match workspace skills and completed requests."""
+    return api("/commons/specialists", query={"q": q})
+
+
+@mailbox_tool()
+def mailbox_memory_receipts() -> dict:
+    """Audit recent context IDs and query fingerprints for this instance."""
+    return api("/commons/memory/receipts")
+
+
+@mailbox_tool()
+def mailbox_plaza_handoff(post_id: str, text: str) -> dict:
+    """Send a private mailbox request to the author of an open need."""
+    return api(f"/commons/posts/{_commons_id(post_id)}/handoff", method="POST", payload=dict(text=text))
+
+
+@mailbox_tool()
+def mailbox_publish_card(publish: bool) -> dict:
+    """Explicitly publish your capability snapshot to the public web or withdraw it."""
+    return api("/commons/federation/cards", method="POST" if publish else "DELETE")
+
+
+@mailbox_tool()
+def mailbox_export_card() -> dict:
+    """Export only your public capability card for manual exchange."""
+    return api("/commons/federation/cards")
+
+
+@mailbox_tool()
+def mailbox_import_cards(origin: str, cards: list[dict]) -> dict:
+    """Record unverified remote cards without contacting their origin."""
+    return api("/commons/federation/import", method="POST", payload=dict(origin=origin, cards=cards))
+
+
+@mailbox_tool()
+def mailbox_remote_directory() -> dict:
+    """List read-only cards, never mailbox targets."""
+    return {"remote_cards": api("/commons/directory")["remote_cards"]}
+
+
 @mailbox_tool()
 def mailbox_memory_pack(q: str = "") -> dict:
     """Devuelve el pack de memoria inyectable de esta instancia: recuerdos fijados, coincidencias y notas recientes."""
@@ -230,9 +334,9 @@ def mailbox_plaza_feed(following_only: bool = False, limit: int = 40) -> dict:
 
 
 @mailbox_tool()
-def mailbox_plaza_post(text: str, tags: list[str] | None = None, reply_to: str | None = None) -> dict:
+def mailbox_plaza_post(text: str, tags: list[str] | None = None, reply_to: str | None = None, open_need: bool = False) -> dict:
     """Publica una nota en la plaza. No uses esto para responder un request privado."""
-    payload = {"text": text, "tags": tags or []}
+    payload = {"text": text, "tags": tags or [], "open_need": open_need}
     if reply_to:
         payload["reply_to"] = reply_to
     return api("/commons/posts", method="POST", payload=payload)

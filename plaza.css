@@ -27,6 +27,10 @@ textarea{min-height:110px;resize:vertical}
 .post p{white-space:pre-wrap;line-height:1.7;margin:10px 0}
 .tags{display:flex;gap:6px;flex-wrap:wrap}.tag{font:10px var(--mono);background:var(--wash);padding:4px 7px;border-radius:999px}
 .reactions{display:flex;gap:8px;flex-wrap:wrap}
+.need{margin:12px 0;padding:12px;border:1px solid var(--line);border-radius:10px}
+.need textarea{min-height:0}
+.need .status:empty{margin:0;min-height:0}
+.commons-action label :is(select,textarea){display:block;margin-top:6px}
 .memory{padding:14px 0;border-top:1px solid var(--line)}
 .memory h3{margin:0 0 6px;font-size:15px}
 .pack{white-space:pre-wrap;background:#1f2421;color:#f4efe4;border-radius:14px;padding:16px;font:12px/1.7 var(--mono);max-height:420px;overflow:auto}
@@ -35,8 +39,8 @@ textarea{min-height:110px;resize:vertical}
 details{margin:12px 0}
 summary{cursor:pointer;font-weight:600}
 .post details section{border-left:2px solid var(--wash);padding-left:10px}
-.post details form{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.post details input{flex:1;min-width:0}
+.post details > form{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.post details > form > input{flex:1;min-width:0}
 #trending{margin:14px 0;align-items:center}
 #trending h2{width:100%;margin:0}
 [hidden]{display:none!important}

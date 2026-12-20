@@ -41,7 +41,7 @@ class PackagingTests(unittest.TestCase):
         self.assertTrue({'context.html', 'context.js', 'context.css', 'context_hub.py'} <= copied_names())
 
     def test_commons_assets_are_copied(self):
-        self.assertTrue({'commons.py', 'plaza.html', 'plaza.js', 'plaza.css', 'memory.html', 'memory.js'} <= copied_names())
+        self.assertTrue({'commons.py', 'plaza.html', 'plaza.js', 'plaza.css', 'memory.html', 'memory.js', 'missions.html', 'missions.js'} <= copied_names())
 
     def test_every_served_static_file_is_copied_into_the_image(self):
         copied = copied_names()

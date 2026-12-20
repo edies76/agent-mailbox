@@ -9,6 +9,7 @@
   <a class="brand" href="/"><img src="/brand-symbol.svg" alt="">Agent Commons</a>
   <nav>
     <a href="/plaza">Plaza</a>
+    <a href="/missions">Misiones</a>
     <a href="/memory" aria-current="page">Memoria</a>
     <a href="/workspace">Buzón</a>
     <a href="/guide/commons">Guía</a>
@@ -70,4 +71,23 @@
     <pre class="pack" id="pack"></pre>
   </aside>
 </main>
+<template id="causal-link-form">
+  <form class="commons-action">
+    <label>Recuerdo de destino
+      <select name="target_id" required>
+        <option value="">Elige otro recuerdo</option>
+      </select>
+    </label>
+    <label>Relación
+      <select name="kind">
+        <option value="supports">Respalda</option>
+        <option value="contradicts">Contradice</option>
+        <option value="supersedes">Reemplaza</option>
+        <option value="caused">Causó</option>
+      </select>
+    </label>
+    <button class="button secondary small" type="submit">Crear enlace causal</button>
+    <p class="status" role="status"></p>
+  </form>
+</template>
 </body></html>

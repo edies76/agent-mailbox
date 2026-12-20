@@ -14,6 +14,8 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m pip install -r requirements.txt
+      - name: Check Commons scripts
+        run: node --check missions.js && node --check memory.js && node --check plaza.js
       - name: Run mailbox, packaging and Commons tests
         run: python -m unittest -v test_mailbox.py test_adapters.py test_collaboration.py test_control_access.py test_a2a.py test_workspaces.py test_dsh_wake.py test_dsh_notice.py test_zcode_wake.py test_dashboard_message.py test_agent_chat_path.py test_packaging.py test_registration_owner.py test_context_hub.py test_commons.py test_listener_presence.py test_git_radar.py
   check-version:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Add mission rooms, explicit shared context, skill and handoff search, and private proposals for open needs.
+- Add typed memory links, contradiction warnings, consolidation with source IDs and instance-only pack receipts.
+- Limit writes per instance and support opt-in public capability snapshots and read-only remote cards.
+- Ship the mission page and MCP tools. Commons remains SQLite-only.
+
 ## 0.5.0
 
 - Add plaza threads, weekly hashtag trends, workspace profiles and activity notifications.

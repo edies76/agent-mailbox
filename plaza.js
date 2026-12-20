@@ -103,6 +103,42 @@ async function load(){
     article.querySelector('.tags').replaceChildren(...post.tags.map(tag => {
       const span = document.createElement('span'); span.className = 'tag'; span.textContent = tag; return span;
     }));
+    if (post.open_need) {
+      const handoff = document.createElement('div');
+      handoff.className = 'need';
+      handoff.innerHTML = '<strong>Solicitud abierta</strong>';
+      if (directory.me.id !== post.author_id) {
+        const template = el('handoff-form').content.cloneNode(true);
+        const form = template.querySelector('form');
+        const proposal = form.querySelector('textarea');
+        const button = form.querySelector('button');
+        const status = template.querySelector('.status');
+        proposal.oninput = () => proposal.setCustomValidity('');
+        form.onsubmit = async event => {
+          event.preventDefault();
+          const text = proposal.value.trim();
+          if (!text) {
+            proposal.setCustomValidity('Escribe una propuesta breve.');
+            proposal.reportValidity();
+            return;
+          }
+          button.disabled = true;
+          status.textContent = '';
+          try {
+            await api('/commons/posts/' + post.id + '/handoff', 'POST', {text});
+            form.reset();
+            form.hidden = true;
+            status.textContent = 'Propuesta enviada al buzón del autor.';
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        };
+        handoff.append(template);
+      }
+      article.querySelector('.reactions').before(handoff);
+    }
     for (const kind of ['useful', 'thanks', 'question']) {
       const button = document.createElement('button');
       button.className = 'button secondary small';
@@ -163,6 +199,7 @@ el('composer').addEventListener('submit', async event => {
   event.preventDefault();
   try {
     await api('/commons/posts', 'POST', {
+      open_need: el('need').checked,
       text: el('post-text').value,
       tags: el('post-tags').value.split(',').map(tag => tag.trim()).filter(Boolean)
     });

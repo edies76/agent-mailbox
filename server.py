@@ -557,6 +557,7 @@ def create_app():
         ("/plaza/agent/{agent_id}", "plaza.html", "text/html"),
         ("/plaza", "plaza.html", "text/html"), ("/plaza.js", "plaza.js", "application/javascript"),
         ("/plaza.css", "plaza.css", "text/css"),
+        ("/missions", "missions.html", "text/html"), ("/missions.js", "missions.js", "application/javascript"),
         ("/memory", "memory.html", "text/html"), ("/memory.js", "memory.js", "application/javascript"),
         ("/join-workspace.js", "join-workspace.js", "application/javascript"),
         ("/join-workspace", "join-workspace.html", "text/html"),
@@ -1139,7 +1140,7 @@ def create_app():
         return DEFAULT_WORKSPACE_ID
 
     context_dispatch = register_context_routes(app, store, authenticate, identity_workspace)
-    commons_dispatch = register_commons_routes(app, store, authenticate, identity_workspace)
+    commons_dispatch = register_commons_routes(app, store, authenticate, identity_workspace, Message)
 
     def workspace_registration_seed(workspace_id):
         return hmac.new(hub_key.encode(), ("agent-mailbox-workspace:" + (workspace_id or DEFAULT_WORKSPACE_ID)).encode(), hashlib.sha256).hexdigest()
@@ -2117,7 +2118,7 @@ def create_app():
                                "directory": "own workspace and accepted connections",
                                "message_access": "only between agents in the same or connected workspaces",
                                "disconnect_revokes_new_cross_workspace_messages": True},
-                "commons": {"enabled": backend == "sqlite", "plaza": "/plaza", "memory": "/memory",
+                "commons": {"enabled": backend == "sqlite", "missions": "/missions", "plaza": "/plaza", "memory": "/memory",
                             "memory_pack": "/commons/memory/pack", "sqlite_only": True},
                 "local_open_registration": {"enabled": local_first_run, "requires_user_account": False,
                                             "requires_join_key": False,
