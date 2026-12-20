@@ -1,19 +1,4 @@
 'use strict';
-const el = id => document.getElementById(id);
-const state = {token: sessionStorage.getItem('commons-token') || ''};
-
-async function api(path, method='GET', body){
-  const response = await fetch(path, {
-    method,
-    headers: {Authorization: 'Bearer ' + state.token, ...(body ? {'Content-Type':'application/json'} : {})},
-    body: body ? JSON.stringify(body) : undefined,
-    cache: 'no-store'
-  });
-  const data = await response.json();
-  if(!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'HTTP ' + response.status);
-  return data;
-}
-
 function causalGraph(memory, viewerId, targets){
   const graph = document.createElement('details');
   graph.innerHTML = '<summary>Enlaces causales</summary><p></p>';
@@ -24,7 +9,7 @@ function causalGraph(memory, viewerId, targets){
   function show(edges){
     result.textContent = edges.map(edge =>
       (edge.source === memory.id ? '→ ' : '← ') + edge.kind + ' · ' + edge.title
-    ).join(' | ') || 'Sin enlaces';
+    ).join('\n') || 'Sin enlaces';
   }
   graph.ontoggle = async () => {
     if (!graph.open) return;
@@ -91,9 +76,20 @@ async function load(){
     article.className = 'memory';
     article.innerHTML = `<h3></h3><p class="muted"></p><p></p>`;
     article.querySelector('h3').textContent = (memory.pinned ? '★ ' : '') + memory.title;
-    article.querySelector('.muted').textContent = `${memory.kind} · ${memory.scope} · ${memory.author.name}`;
+    article.querySelector('.muted').append(node('span',memory.kind,'tag'), ' ',
+      node('span',memory.scope,'tag'), ' · ' + memory.author.name);
     article.querySelector('p:last-child').textContent = memory.body;
     if (memory.owner_id === list.viewer_id) {
+      const actions = node('div', '', 'actions');
+      if(!memory.pinned){
+        const select = node('label', '', 'checkbox');
+        const checkbox = node('input','');
+        checkbox.type = 'checkbox';
+        checkbox.value = memory.id;
+        checkbox.dataset.scope = memory.scope;
+        select.append(checkbox,'Incluir en resumen');
+        actions.append(select);
+      }
       const button = document.createElement('button');
       button.className = 'button secondary small';
       button.textContent = memory.pinned ? 'Desfijar' : 'Fijar';
@@ -105,7 +101,8 @@ async function load(){
           el('memory-status').textContent = error.message;
         }
       };
-      article.append(button);
+      actions.append(button);
+      article.append(actions);
     }
     article.append(causalGraph(memory, list.viewer_id, targets));
     if(memory.tags.length){
@@ -127,24 +124,21 @@ async function load(){
     }
     return article;
   }) : [Object.assign(document.createElement('p'), {className:'muted', textContent:'No hay recuerdos visibles todavía.'})]));
-  el('pack').textContent = pack.pack;
+  renderPack(el('pack'),pack);
+  const {receipts} = await api('/commons/memory/receipts');
+  if(query !== el('search').value.trim()) return;
+  const titles = new Map(targets.map(note => [note.id,note.title]));
+  el('receipts').replaceChildren(...receipts.map(receipt => {
+    const row = node('details','');
+    const source = receipt.mission_id ? 'Misión' : 'Turno';
+    row.append(node('summary',source + ' · ' + ago(receipt.created_at) + ' · ' + receipt.memory_ids.length),
+      node('p',receipt.memory_ids.map(id => titles.get(id) || 'Recuerdo no disponible').join('\n') || 'Pack vacío'));
+    return row;
+  }));
+  if(!receipts.length) el('receipts').textContent = 'Sin recibos todavía.';
 }
 
-el('login-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  state.token = el('token').value.trim();
-  try {
-    await api('/commons/memories');
-    sessionStorage.setItem('commons-token', state.token);
-    el('logout').hidden = false;
-    el('token').value = '';
-    el('login').hidden = true;
-    el('app').hidden = false;
-    await load();
-  } catch (error) {
-    el('login-error').textContent = error.message;
-  }
-});
+
 
 el('memory-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -167,12 +161,25 @@ el('memory-form').addEventListener('submit', async event => {
 
 el('search').addEventListener('input', () => { load().catch(error => { el('memory-status').textContent = error.message; }); });
 
-el('logout').onclick = () => {
-  sessionStorage.removeItem('commons-token');
-  location.reload();
+el('merge').onsubmit = async event => {
+  event.preventDefault();
+  const selected = [...el('list').querySelectorAll('input:checked')];
+  const status = el('merge-status');
+  if(selected.length < 2 || selected.length > 100 || new Set(selected.map(item => item.dataset.scope)).size !== 1){
+    status.textContent = 'Elige de 2 a 100 recuerdos del mismo alcance.';
+    return;
+  }
+  const button = el('merge').querySelector('button');
+  button.disabled = true;
+  try {
+    await api('/commons/memory/consolidate','POST',{
+      scope:selected[0].dataset.scope, source_ids:selected.map(item => item.value),
+      title:el('summary-title').value, summary:el('summary-body').value
+    });
+    el('merge').reset();
+    el('search').value = '';
+    status.textContent = 'Resumen guardado.';
+    await load();
+  } catch(error){ status.textContent = error.message; }
+  finally { button.disabled = false; }
 };
-
-if(state.token){
-  el('token').value = state.token;
-  el('login-form').requestSubmit();
-}

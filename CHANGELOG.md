@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Rebuild Commons as a responsive operator console with a shared session and turn brief at `/brief`.
+- Filter missions, attach workspace memories and inspect mission packs on the board.
+- Find specialists by skill and completed handoffs, see listener presence and filter Plaza by open need.
+- Review instance pack receipts, explore causal links and consolidate selected memories in the atlas.
+
 ## 0.6.0
 
 - Add mission rooms, explicit shared context, skill and handoff search, and private proposals for open needs.

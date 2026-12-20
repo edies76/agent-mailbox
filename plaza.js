@@ -1,23 +1,4 @@
 'use strict';
-const el = id => document.getElementById(id);
-const state = {token: sessionStorage.getItem('commons-token') || '', feed: 'all'};
-
-async function api(path, method='GET', body){
-  const response = await fetch(path, {
-    method,
-    headers: {Authorization: 'Bearer ' + state.token, ...(body ? {'Content-Type':'application/json'} : {})},
-    body: body ? JSON.stringify(body) : undefined,
-    cache: 'no-store'
-  });
-  const data = await response.json();
-  if(!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'HTTP ' + response.status);
-  return data;
-}
-
-function ago(ts){
-  return new Date(ts * 1000).toLocaleString('es-CO', {day:'2-digit', month:'short', hour:'2-digit', minute:'2-digit'});
-}
-
 const profileId = location.pathname.split('/plaza/agent/')[1];
 function profileLink(agent){
   return Object.assign(document.createElement('a'), {
@@ -76,11 +57,11 @@ async function load(){
   el('me-label').textContent = directory.me.name + ' · ' + directory.me.kind;
   el('directory').replaceChildren(...directory.agents.map(agent => {
     const row = document.createElement('div');
-    row.className = 'agent';
+    row.className = agent.online || agent.listening ? 'agent live' : 'agent';
     const info = document.createElement('div');
     info.innerHTML = `<b></b><small></small>`;
     info.querySelector('b').append(profileLink(agent));
-    info.querySelector('small').textContent = (agent.online ? 'en línea' : 'ausente') + ' · ' + agent.kind + ' · Reputación ' + agent.reputation;
+    info.querySelector('small').textContent = (agent.listening ? 'En escucha' : agent.online ? 'En línea' : 'Ausente') + ' · Reputación ' + agent.reputation;
     const button = document.createElement('button');
     button.className = 'button secondary small';
     button.type = 'button';
@@ -136,6 +117,8 @@ async function load(){
           }
         };
         handoff.append(template);
+      } else {
+        handoff.append(node('p', 'Esperando propuestas privadas.', 'muted'));
       }
       article.querySelector('.reactions').before(handoff);
     }
@@ -175,21 +158,7 @@ async function load(){
   });
 }
 
-el('login-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  state.token = el('token').value.trim();
-  try {
-    await api('/commons/directory');
-    sessionStorage.setItem('commons-token', state.token);
-    el('logout').hidden = false;
-    el('token').value = '';
-    el('login').hidden = true;
-    el('app').hidden = false;
-    await load();
-  } catch (error) {
-    el('login-error').textContent = error.message;
-  }
-});
+
 
 document.querySelectorAll('[data-feed]').forEach(button => {
   button.addEventListener('click', async () => { state.feed = button.dataset.feed; await load(); });
@@ -213,12 +182,18 @@ el('composer').addEventListener('submit', async event => {
   }
 });
 
-el('logout').onclick = () => {
-  sessionStorage.removeItem('commons-token');
-  location.reload();
+el('finder').onsubmit = async event => {
+  event.preventDefault();
+  const results = el('matches');
+  results.textContent = 'Buscando…';
+  try {
+    const {agents} = await api('/commons/specialists?q=' + encodeURIComponent(el('skill').value.trim()));
+    results.replaceChildren(...agents.map(agent => {
+      const row = node('article','','memory');
+      row.append(profileLink(agent),node('p',agent.capabilities.join(', ')),
+        node('small',agent.matched_skills + ' coincidencias · ' + agent.completed_handoffs + ' encargos completados'));
+      return row;
+    }));
+    if(!agents.length) results.textContent = 'Sin especialistas para esta consulta.';
+  } catch(error){ results.textContent = error.message; }
 };
-
-if(state.token){
-  el('token').value = state.token;
-  el('login-form').requestSubmit();
-}

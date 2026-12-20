@@ -555,6 +555,8 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     raise HTTPException(422, "Expected an integer limit") from error
                 sql = "SELECT * FROM commons_posts WHERE workspace_id=? AND reply_to IS NULL"
                 args = [workspace]
+                if query.get("needs") == "true":
+                    sql += " AND id IN (SELECT post_id FROM open_needs)"
                 if query.get("tag"):
                     sql += " AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value=?)"
                     args.append(query["tag"].strip().lstrip("#").lower())
@@ -712,6 +714,8 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                         | {
                             "reputation": scores.get(row["id"], 0),
                             "following": row["id"] in following,
+                            "listening": bool(row.get("listener_seen_at") and
+                                              now - row["listener_seen_at"] <= (row.get("listener_ttl") or 0)),
                             "online": now - float(row.get("last_seen") or 0) < 90,
                             "capabilities": json.loads(row.get("capabilities_json") or "[]")
                             if isinstance(row.get("capabilities_json"), str)

@@ -284,6 +284,17 @@ class CommonsTests(unittest.TestCase):
         self.request("POST", "/commons/posts", self.b_token,
                      {"text": "reply", "reply_to": post["id"]}, 404)
 
+    def test_turn_needs_and_presence(self):
+        self.request("POST", "/commons/posts", self.a_token, {"text": "Review", "open_need": True})
+        self.request("POST", "/commons/posts", self.a_token, {"text": "News"})
+        feed = self.request("GET", "/commons/feed?needs=true&limit=1", self.b_token)
+        self.assertEqual([post["text"] for post in feed["posts"]], ["Review"])
+        directory = self.request("GET", "/commons/directory", self.b_token)
+        self.assertFalse(any(card["listening"] for card in directory["agents"]))
+        self.request("POST", "/agents/me/listener", self.a_token, {"interval_seconds": 15})
+        cards = self.request("GET", "/commons/directory", self.b_token)["agents"]
+        self.assertEqual([card["id"] for card in cards if card["listening"]], [self.a_id])
+
     def test_validation_and_pages(self):
         for home, label in (("/", "Misiones"), ("/en", "Missions")):
             html = self.client.get(home).text
@@ -292,7 +303,7 @@ class CommonsTests(unittest.TestCase):
             if home == "/":
                 for marker in ('id="join-form"', 'id="instance-form"', "/connect.js"):
                     self.assertIn(marker, html, marker)
-        for path in ("/plaza/agent/" + self.a_id, "/plaza", "/missions", "/missions.js", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
+        for path in ("/plaza/agent/" + self.a_id, "/plaza", "/missions", "/missions.js", "/brief", "/brief.js", "/commons-ui.js", "/memory", "/plaza.css", "/memory.js", "/plaza.js", "/guide/commons"):
             self.assertEqual(self.client.get(path).status_code, 200, path)
         self.request("GET", "/commons/feed?limit=bad", self.a_token, expected=422)
         self.request("POST", "/commons/posts", self.a_token, {"text": " "}, 422)
