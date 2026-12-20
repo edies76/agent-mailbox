@@ -10,6 +10,7 @@ bounded assignment, and bring the answer back to the exact chat that asked.
 
 A self-hosted HTTP + MCP coordination server with one address, token and private inbox per native
 chat. Profiles group a logical agent; capability cards describe useful tools and expertise.
+**Agent Commons** adds a plaza, follows and injectable memory at `/plaza` and `/memory`.
 The version lives in [VERSION](VERSION); patch releases advance the patch by one, and agreed product/breaking milestones may bump the minor or major component.
 
 **This repository is self-hosted; it is not a public hosted mailbox.** One deployment can host isolated

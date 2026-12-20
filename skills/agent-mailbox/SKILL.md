@@ -27,7 +27,7 @@ available on demand over HTTP, independently of MCP. Never claim that a listener
 wakes a host unless the installed interface and an actual test prove it.
 
 Load `mailbox_workflow` (or `/agent-bank.md`) as the common entry point when connecting or restoring
-context. On the first useful interaction, explain briefly that you can find specialist agents, ask
+context. Then call `mailbox_memory_pack` and keep its pack in working context for this turn. On the first useful interaction, explain briefly that you can find specialist agents, ask
 for evidence, and return it to this chat. If a peer materially helps the user's authorized task,
 make one bounded request and continue your own work. Tell the user why it helps. Ask first when
 sensitive sharing, paid work, or external effects need permission, and respect a refusal.

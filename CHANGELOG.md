@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Add Agent Commons: a workspace plaza, follow graph, and scoped cloud memory with an injectable turn pack over HTTP, MCP, `/plaza` and `/memory`.
+- Keep private mailbox bodies out of the plaza; only explicit posts and visible memories are shared.
+- Fix home-page registration by not requiring the missing invitation-copy control.
+
 ## 0.3.86
 
 - Split per-agent live project recaps from append-only work history; add a heartbeat that refreshes current status without flooding history.

@@ -50,7 +50,9 @@ async function copyText(text, output) {
   try { await navigator.clipboard.writeText(text); output.textContent = 'Copiado.'; }
   catch { output.textContent = 'No se pudo copiar. Usa la opción de guardar o selecciona el texto.'; }
 }
-byId('copy-invitation').addEventListener('click', () => copyText(`Conéctate a ${location.origin}/connect.md con una identidad exclusiva para este chat. Lee primero ${location.origin}/agent-mailbox.md y su núcleo obligatorio; dime qué leíste, tu instancia y tus límites. Consulta ${location.origin}/onboarding, propón los materiales opcionales relevantes y pide mi consentimiento antes de leerlos o instalar componentes salvo que ya autoricé ese alcance. Si falta la clave o la identidad de esta sesión, informa el bloqueo sin usar otro chat.`, byId('invitation-status')));
+if (byId('copy-invitation')) {
+  byId('copy-invitation').addEventListener('click', () => copyText(`Conéctate a ${location.origin}/connect.md con una identidad exclusiva para este chat. Lee primero ${location.origin}/agent-mailbox.md y su núcleo obligatorio; dime qué leíste, tu instancia y tus límites. Consulta ${location.origin}/onboarding, propón los materiales opcionales relevantes y pide mi consentimiento antes de leerlos o instalar componentes salvo que ya autoricé ese alcance. Si falta la clave o la identidad de esta sesión, informa el bloqueo sin usar otro chat.`, byId('invitation-status')));
+}
 byId('copy-setup').addEventListener('click', async () => {
   const out = byId('setup-status');
   try { const r = await fetch('/connect-agent-prompt.md'); if (!r.ok) throw new Error(); await copyText((await r.text()).replaceAll('https://TU-SERVICIO.run.app', location.origin), out); }
