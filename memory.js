@@ -1,4 +1,6 @@
 'use strict';
+const causalRelationLabels = {supports:'Respalda',contradicts:'Contradice',supersedes:'Reemplaza',caused:'Causó'};
+
 function causalGraph(memory, viewerId, targets){
   const graph = document.createElement('details');
   graph.innerHTML = '<summary>Enlaces causales</summary><p></p>';
@@ -7,9 +9,39 @@ function causalGraph(memory, viewerId, targets){
   let graphRequest = 0;
   let linkControlsAdded = false;
   function show(edges){
-    result.textContent = edges.map(edge =>
-      (edge.source === memory.id ? '→ ' : '← ') + edge.kind + ' · ' + edge.title
-    ).join('\n') || 'Sin enlaces';
+    draw(memory, edges);
+  }
+  async function focus(id){
+    const request = ++graphRequest;
+    try {
+      const data = await api('/commons/memories/' + id + '/graph');
+      if(request === graphRequest) draw(data.memory, data.edges);
+    } catch(error){
+      if(request === graphRequest) result.textContent = error.message;
+    }
+  }
+  function draw(selected, edges){
+    const form = graph.querySelector('form');
+    if(form) form.hidden = selected.id !== memory.id;
+    const root = node('button',selected.title,'button small');
+    root.onclick = () => focus(memory.id);
+    root.title = 'Volver al recuerdo inicial';
+    result.replaceChildren(root);
+    if(selected.id !== memory.id){
+      const back = node('button','↩ ' + memory.title,'button small secondary');
+      back.onclick = root.onclick;
+      result.prepend(back,' ');
+      result.append(node('span',selected.body,'muted'));
+    }
+    for(const edge of edges){
+      const outgoing = edge.source === selected.id;
+      const next = node('button',edge.title,'button secondary small');
+      next.onclick = () => focus(outgoing ? edge.target : edge.source);
+      const branch = node('span','','branch');
+      branch.append(node('span',(outgoing ? '↳ → ' : '↳ ← ') + (causalRelationLabels[edge.kind] || 'Relación'),'tag'),next);
+      result.append(branch);
+    }
+    if(!edges.length) result.append(' Sin enlaces');
   }
   graph.ontoggle = async () => {
     if (!graph.open) return;
@@ -79,6 +111,14 @@ async function load(){
     article.querySelector('.muted').append(node('span',memory.kind,'tag'), ' ',
       node('span',memory.scope,'tag'), ' · ' + memory.author.name);
     article.querySelector('p:last-child').textContent = memory.body;
+    if(memory.match_reasons?.length){
+      const reasons = new Set(memory.match_reasons.map(reason => reason.split(':', 1)[0]));
+      const badges = node('div','','tags');
+      for(const [key, reason] of [['pinned','pinned'],['token','query'],['recency','recent'],['tag','tag']]){
+        if(reasons.has(key)) badges.append(pill(memoryReasonLabels[reason]));
+      }
+      if(badges.childElementCount) article.append(badges);
+    }
     if (memory.owner_id === list.viewer_id) {
       const actions = node('div', '', 'actions');
       if(!memory.pinned){

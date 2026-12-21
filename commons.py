@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import time
-from itertools import islice
+from heapq import nlargest
 from uuid import uuid4
 
 from fastapi import Depends, HTTPException, Request
@@ -24,6 +24,12 @@ POST_LIMIT = 2000
 MEMORY_BODY_LIMIT = 4000
 PACK_CHAR_LIMIT = 4500
 PACK_ITEM_LIMIT = 12
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    text: str = Field(min_length=1, max_length=300)
+    ttl_seconds: int = Field(default=1800, strict=True, ge=1, le=86400)
 
 
 class MemoryWrite(BaseModel):
@@ -101,6 +107,13 @@ def initialize_commons(store):
     with store.database() as db:
         db.executescript(
             """
+            CREATE TABLE IF NOT EXISTS commons_events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT, actor_id TEXT,
+                kind TEXT, resource_id TEXT, created_at REAL);
+            CREATE INDEX IF NOT EXISTS commons_events_cursor ON commons_events(workspace_id,id);
+            CREATE TABLE IF NOT EXISTS mission_claims(
+                id TEXT PRIMARY KEY, mission TEXT, claimant_id TEXT, text TEXT,
+                normalized TEXT, expires_at REAL, UNIQUE(mission, normalized));
             CREATE TABLE IF NOT EXISTS missions(
                 id TEXT PRIMARY KEY, workspace_id TEXT, owner_id TEXT, goal TEXT,
                 acceptance_criteria TEXT, status TEXT DEFAULT 'open');
@@ -245,6 +258,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
     def memory_view(row, db):
         return {
             "id": row["id"],
+            **({k: row[k] for k in ("score", "match_reasons")} if "score" in row.keys() else {}),
             "source_ids": [s[0] for s in db.execute("SELECT source FROM consolidation WHERE summary=?", (row["id"],))],
             "owner_id": row["owner_id"],
             "profile_id": row["profile_id"],
@@ -296,14 +310,29 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                AND id NOT IN (SELECT source FROM consolidation) AND pinned >= ? ORDER BY pinned DESC, updated_at DESC""",
             (workspace, agent["id"], agent.get("profile_id") or None, int(pinned_only)),
         )
-        needle = query.strip().casefold()
-        return list(islice(
-            (row for row in visible if not needle or matches(row, needle)), 100
-        ))
+        if not query.strip():
+            return visible.fetchmany(100)
 
-    def matches(row, needle):
-        text = " ".join([row["title"], row["body"], *json.loads(row["tags_json"])])
-        return needle in text.casefold()
+        def tokens(value):
+            return set(re.findall(r"[\w+#]+", value.casefold()))
+
+        terms = tokens(query)
+        now = time.time()
+
+        def ranked():
+            for row in visible:
+                overlap = terms & tokens(row["title"] + " " + row["body"])
+                tags = terms & tokens(" ".join(json.loads(row["tags_json"])))
+                if not (overlap or tags):
+                    continue
+                reasons = ["token:" + t for t in sorted(overlap)] + ["tag:" + t for t in sorted(tags)]
+                if row["pinned"]:
+                    reasons.append("pinned")
+                age_days = max(0, now - row["updated_at"]) / 86400
+                score = 2 * len(overlap) + 3 * len(tags) + row["pinned"] + 1 / (1 + age_days)
+                yield dict(row, score=score, match_reasons=reasons + ["recency"])
+
+        return nlargest(100, ranked(), key=lambda r: (r["score"], r["updated_at"], r["id"]))
 
     def edges(db, key, agent, workspace, mission=None):
         rows = db.execute("""
@@ -331,16 +360,19 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
             recent = load_visible_memories(db, agent, workspace)
             chosen = {}
             for row in pinned + searched + recent:
-                chosen[row["id"]] = row
+                chosen.setdefault(row["id"], row)
         if query:
             lines.append(f"Focus: {query[:256]}")
         used = len("\n\n".join(lines))
         included = []
+        warnings = []
         for row in chosen.values():
             if len(included) >= PACK_ITEM_LIMIT:
                 break
+            reason = ("mission" if room else "pinned" if row["pinned"] else
+                      "query" if "score" in row.keys() else "recent")
             block = (
-                f"## [{row['kind']}/{row['scope']}{', pinned' if row['pinned'] else ''}] {row['title']}\n"
+                f"## [{row['kind']}/{row['scope']}, {reason}] {row['title']}\n"
                 f"{row['body']}"
             )
             conflicts = [e for e in edges(db, row["id"], agent, workspace, room["id"] if room else None)
@@ -351,13 +383,15 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                 continue
             lines.append(block)
             used += 2 + len(block)
-            included.append(memory_view(row, db))
+            included.append(memory_view(row, db) | {"reason": reason})
+            warnings.extend("Warning: contradicts " + edge["title"] for edge in conflicts)
         db.execute("INSERT INTO pack_receipts VALUES (?,?,?,?,?,?)",
                    (workspace, agent["id"], hashlib.sha256(query.encode()).hexdigest(),
                     room["id"] if room else None, json.dumps([m["id"] for m in included]), time.time()))
         pack = "\n\n".join(lines)
         return {
             "pack": pack,
+            "warnings": warnings,
             "memories": included,
             "pinned_count": sum(1 for item in included if item["pinned"]),
             "inject": True,
@@ -397,11 +431,54 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                         if hits > WRITE_LIMIT:
                             raise HTTPException(429, "Slow down", headers={"Retry-After":str(60-now%60)})
 
-            if path == "/commons/missions" and method == "GET":
-                return {"viewer_id": agent["id"], "missions": [
-                    dict(r) | {"members": [m[0] for m in db.execute(
-                        "SELECT member FROM mission_members WHERE mission=?", (r["id"],))]}
-                    for r in db.execute("SELECT * FROM missions WHERE workspace_id=? ORDER BY rowid DESC", (workspace,))]}
+            def record(kind, resource_id=None):
+                db.execute("""INSERT INTO commons_events(workspace_id,actor_id,kind,resource_id,created_at)
+                    VALUES (?,?,?,?,?)""", (*viewer, kind, resource_id, time.time()))
+
+            if path == "/commons/events" and method == "GET":
+                try:
+                    after = int(query.get("after", 0))
+                    if not 0 <= after < 2**63:
+                        raise ValueError
+                except ValueError as error:
+                    raise HTTPException(422, "Invalid event cursor") from error
+                if query.get("latest") == "true":
+                    recent = db.execute("""SELECT id FROM commons_events
+                        WHERE workspace_id=? ORDER BY id DESC LIMIT 3""", (workspace,)).fetchall()
+                    after = recent[-1][0] - 1 if recent else 0
+                events = []
+                for row in db.execute("""
+                    SELECT e.id,e.actor_id,e.kind,e.resource_id,e.created_at,m.goal AS mission_goal
+                    FROM commons_events e LEFT JOIN missions m ON m.id=e.resource_id
+                        AND m.workspace_id=e.workspace_id AND e.kind IN ('claim','release','mission_status')
+                    WHERE e.workspace_id=? AND e.id>? ORDER BY e.id LIMIT 100""", (workspace, after)):
+                    event = dict(row)
+                    if event["mission_goal"] is None:
+                        del event["mission_goal"]
+                    events.append(event)
+                return {"events": events, "cursor": events[-1]["id"] if events else after}
+
+            if path in ("/commons/missions", "/commons/brief") and method == "GET":
+                now = time.time()
+                rooms = []
+                for room in db.execute("SELECT * FROM missions WHERE workspace_id=? ORDER BY rowid DESC",
+                                       (workspace,)):
+                    if path == "/commons/brief" and room["status"] == "done":
+                        continue
+                    members = [m[0] for m in db.execute(
+                        "SELECT member FROM mission_members WHERE mission=?", (room["id"],))]
+                    claims = [dict(c) for c in db.execute("""SELECT id,claimant_id,text,expires_at
+                        FROM mission_claims WHERE mission=? AND expires_at>? ORDER BY expires_at""",
+                        (room["id"], now))]
+                    rooms.append(dict(room, members=members, claims=claims))
+                if path == "/commons/missions":
+                    return {"viewer_id": agent["id"], "missions": rooms}
+                needs = db.execute("""SELECT p.* FROM commons_posts p JOIN open_needs n ON n.post_id=p.id
+                    WHERE p.workspace_id=? AND reply_to IS NULL ORDER BY created_at DESC LIMIT 100""",
+                    (workspace,))
+                return {"pending": store.inbox_count(agent["id"])["pending"],
+                        "missions": rooms, "needs": [post_view(db, r, agent["id"]) for r in needs],
+                        **build_pack(db, agent, workspace, query=query.get("q", ""))}
 
             if path == "/commons/missions" and method == "POST":
                 spec = Mission(**payload)
@@ -411,8 +488,9 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                 db.execute("INSERT INTO mission_members VALUES (?,?)", (mid, agent["id"]))
                 return {"id": mid, "status": "open"}
 
-            mission = re.fullmatch(r"/commons/missions/([a-f0-9]{32})/(join|pack|status|attach)", path)
-            if mission and method == ("GET" if mission[2] == "pack" else "POST"):
+            mission = re.fullmatch(r"/commons/missions/([a-f0-9]{32})/(join|pack|status|attach|claim)", path)
+            if mission and (method == ("GET" if mission[2] == "pack" else "POST")
+                            or (mission[2] == "claim" and method == "DELETE")):
                 mid, action = mission.groups()
                 room = db.execute("SELECT * FROM missions WHERE id=? AND workspace_id=?", (mid, workspace)).fetchone()
                 if not room:
@@ -423,9 +501,35 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     return {"joined": True}
                 if not db.execute("SELECT 1 FROM mission_members WHERE mission=? AND member=?", member).fetchone():
                     raise HTTPException(403, "Join this mission first")
+                if action == "claim":
+                    db.execute("BEGIN IMMEDIATE")
+                    now = time.time()
+                    if method == "DELETE":
+                        key = query.get("claim_id")
+                        claim = db.execute("SELECT * FROM mission_claims WHERE mission=? AND id=?",
+                                           (mid, key)).fetchone()
+                        if not claim:
+                            raise HTTPException(404, "Claim unavailable")
+                        if claim["claimant_id"] != agent["id"] and claim["expires_at"] > now:
+                            raise HTTPException(403, "Only the claimant can release active work")
+                        db.execute("DELETE FROM mission_claims WHERE id=?", (key,))
+                        record("release", mid)
+                        return {"released": True}
+                    spec = Claim(**payload)
+                    db.execute("DELETE FROM mission_claims WHERE mission=? AND expires_at<=?", (mid, now))
+                    key = uuid4().hex
+                    expires = now + spec.ttl_seconds
+                    inserted = db.execute("""INSERT INTO mission_claims VALUES (?,?,?,?,?,?)
+                        ON CONFLICT(mission,normalized) DO NOTHING""",
+                        (key, *member, spec.text, " ".join(spec.text.casefold().split()), expires))
+                    if not inserted.rowcount:
+                        raise HTTPException(409, "Work already claimed")
+                    record("claim", mid)
+                    return {"claim": dict(id=key, claimant_id=agent["id"], text=spec.text, expires_at=expires)}
                 if action == "status":
                     status = _require_kind(payload.get("status"), ("open","active","blocked","done"), "status")
                     db.execute("UPDATE missions SET status=? WHERE id=?", (status, mid))
+                    record("mission_status", mid)
                     return {"status": status}
                 if action == "attach":
                     note = payload.get("memory_id")
@@ -476,6 +580,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     (id,workspace_id,owner_id,profile_id,scope,kind,title,body,created_at,updated_at)
                     VALUES (?,?,?,?,?,'fact',?,?,?,?)""",
                     (key,*viewer,agent.get("profile_id"),spec.scope,note.title,note.body,now,now))
+                record("memory_write", key if spec.scope == "workspace" else None)
                 db.executemany("INSERT INTO consolidation VALUES (?,?)", [(key,x) for x in spec.source_ids])
                 return {"memory": memory_view(db.execute("SELECT * FROM commons_memories WHERE id=?", (key,)).fetchone(), db)}
 
@@ -493,7 +598,9 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                 private = Handoff(**payload)
                 message = message_model(to_agent_id=need["author_id"], text=private.text,
                                         subject="Plaza need " + handoff[1])
-                return {"message_id": store.send(agent["id"], message, [])["id"]}
+                message_id = store.send(agent["id"], message, [])["id"]
+                record("handoff", handoff[1])
+                return {"message_id": message_id}
 
             if path == "/commons/federation/cards" and method in ("GET", "POST", "DELETE"):
                 if method == "DELETE":
@@ -595,6 +702,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     target = store.get_agent(mentioned)
                     if target and (target.get("workspace_id") or DEFAULT_WORKSPACE_ID) == workspace:
                         notify(mentioned, "mention", post_id)
+                record("plaza_post", post_id)
                 if body.open_need:
                     db.execute("INSERT INTO open_needs VALUES (?)", (post_id,))
                 row = db.execute("SELECT * FROM commons_posts WHERE id=?", (post_id,)).fetchone()
@@ -776,6 +884,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     ),
                 )
                 row = db.execute("SELECT * FROM commons_memories WHERE id=?", (memory_id,)).fetchone()
+                record("memory_write", memory_id if scope == "workspace" else None)
                 return {"memory": memory_view(row, db)}
 
             if path.startswith("/commons/memories/") and path.endswith("/related") and method == "GET":
@@ -830,6 +939,7 @@ def register_commons_routes(app, store, authenticate, identity_workspace, messag
                     [*patch.values(), memory_id],
                 )
                 updated = db.execute("SELECT * FROM commons_memories WHERE id=?", (memory_id,)).fetchone()
+                record("memory_write", memory_id if updated["scope"] == "workspace" else None)
                 return {"memory": memory_view(updated, db)}
 
             if path.startswith("/commons/memories/") and method == "DELETE":

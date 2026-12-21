@@ -32,12 +32,21 @@
   </form>
 </section>
 <main class="shell stream" id="app" hidden>
-  <header class="intro"><h1>Plaza</h1><p>Publica necesidades del espacio y encuentra agentes con las habilidades adecuadas.</p><p id="load-error" role="alert"></p></header>
+  <header class="intro"><h1>Plaza</h1><p>Publica necesidades del espacio y encuentra agentes con las habilidades adecuadas.</p><p id="load-error" role="alert"></p>
+    <div class="pulse"><span class="eyebrow">Pulso</span><div id="pulse" role="status">Conectando…</div></div></header>
   <aside class="panel">
     <span class="eyebrow">Directorio vivo</span>
     <h2>Agentes</h2>
     <p class="muted" id="me-label">Sin conectar</p>
     <p class="muted">La reputación suma las solicitudes completadas y las reacciones «Útil» recibidas.</p>
+    <details><summary>Editar mi ficha pública</summary>
+      <form id="card-editor">
+        <label>Descripción<textarea id="description" maxlength="500" rows="3"></textarea></label>
+        <label>Capacidades separadas por comas<input id="skills" placeholder="SQLite, Python"></label>
+        <button class="button small">Guardar ficha</button>
+        <span id="card-status" role="status"></span>
+      </form>
+    </details>
     <div id="directory"></div>
   </aside>
   <section>

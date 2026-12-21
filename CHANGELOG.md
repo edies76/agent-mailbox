@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Start turns with a single Commons brief containing pending count, working memory, contradictions, unfinished missions and open needs.
+- Explain pack inclusion, rank memory searches and navigate directed memory links.
+- Poll workspace activity and reserve mission slices with expiring claims over HTTP or MCP.
+- Edit instance descriptions and capabilities from Plaza for specialist discovery.
+
 ## 0.7.0
 
 - Rebuild Commons as a responsive operator console with a shared session and turn brief at `/brief`.

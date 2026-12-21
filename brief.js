@@ -1,17 +1,14 @@
 'use strict';
 async function load(){
-  const [count, pack, board, feed] = await Promise.all([
-    api('/inbox/count'), api('/commons/memory/pack'),
-    api('/commons/missions'), api('/commons/feed?needs=true&limit=100')
-  ]);
-  el('pending').textContent = count.pending + ' pendientes';
-  renderPack(el('pack'),pack);
-  for(const room of board.missions.filter(room => room.status !== 'done')){
+  const brief = await api('/commons/brief');
+  el('pending').textContent = brief.pending + ' pendientes';
+  renderPack(el('pack'),brief);
+  for(const room of brief.missions){
     const card = node('article','','memory');
     card.append(pill(room.status),node('h2',room.goal),node('p',room.acceptance_criteria));
     el('rooms').append(card);
   }
-  for(const post of feed.posts){
+  for(const post of brief.needs){
     const card = node('article','','brief-need');
     card.append(node('strong',post.author.name),node('p',post.text));
     el('needs').append(card);

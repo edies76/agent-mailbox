@@ -54,6 +54,12 @@ async function load(){
     ].filter(Boolean).join(' · ');
     el('trending').replaceChildren(back, heading, details);
   }
+  if(!state.cardLoaded){
+    const me = directory.agents.find(agent => agent.id === directory.me.id);
+    el('description').value = me.description;
+    el('skills').value = me.capabilities.join(', ');
+    state.cardLoaded = true;
+  }
   el('me-label').textContent = directory.me.name + ' · ' + directory.me.kind;
   el('directory').replaceChildren(...directory.agents.map(agent => {
     const row = document.createElement('div');
@@ -190,10 +196,24 @@ el('finder').onsubmit = async event => {
     const {agents} = await api('/commons/specialists?q=' + encodeURIComponent(el('skill').value.trim()));
     results.replaceChildren(...agents.map(agent => {
       const row = node('article','','memory');
+      const {matched_skills: matches, completed_handoffs: handoffs} = agent;
+      const matchesLabel = matches === 1 ? 'coincidencia' : 'coincidencias';
+      const handoffsLabel = handoffs === 1 ? 'encargo completado' : 'encargos completados';
       row.append(profileLink(agent),node('p',agent.capabilities.join(', ')),
-        node('small',agent.matched_skills + ' coincidencias · ' + agent.completed_handoffs + ' encargos completados'));
+        node('small',`${matches} ${matchesLabel} · ${handoffs} ${handoffsLabel}`));
       return row;
     }));
     if(!agents.length) results.textContent = 'Sin especialistas para esta consulta.';
   } catch(error){ results.textContent = error.message; }
+};
+
+el('card-editor').onsubmit = async event => {
+  event.preventDefault();
+  const capabilities = el('skills').value.split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    await api('/agents/me','PATCH',{description:el('description').value, capabilities});
+    state.cardLoaded = false;
+    await load();
+    el('card-status').textContent = 'Ficha actualizada.';
+  } catch(error){ el('card-status').textContent = error.message; }
 };

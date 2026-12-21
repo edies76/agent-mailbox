@@ -2121,6 +2121,7 @@ def create_app():
                                "message_access": "only between agents in the same or connected workspaces",
                                "disconnect_revokes_new_cross_workspace_messages": True},
                 "commons": {"enabled": backend == "sqlite", "brief": "/brief", "missions": "/missions", "plaza": "/plaza", "memory": "/memory",
+                            "turn_brief": "/commons/brief", "events": "/commons/events",
                             "memory_pack": "/commons/memory/pack", "sqlite_only": True},
                 "local_open_registration": {"enabled": local_first_run, "requires_user_account": False,
                                             "requires_join_key": False,

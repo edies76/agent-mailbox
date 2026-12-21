@@ -19,6 +19,11 @@ async function load(){
     api('/commons/missions'), api('/commons/memories'), api('/commons/directory')
   ]);
   const names = new Map(agents.map(agent => [agent.id, agent.name]));
+  const panels = new Map();
+  state.refreshClaims = async () => {
+    const board = await api('/commons/missions');
+    for(const room of board.missions) panels.get(room.id)?.(room.claims);
+  };
   el('rooms').replaceChildren(...missions.filter(room => !el("filter").value || room.status === el("filter").value).map(room => {
     const article = document.createElement('article');
     article.className = 'memory';
@@ -42,11 +47,42 @@ async function load(){
     add('span','Criterios de aceptación').className = 'eyebrow';
     add('p',room.acceptance_criteria);
     add('p', 'Equipo · ' + room.members.map(id => names.get(id) || 'Agente no disponible').join(', '));
+    const claims = add('section','');
+    const renderClaims = items => {
+      claims.replaceChildren();
+      for(const claim of items){
+        const row = node('div','','actions');
+        row.append(pill(names.get(claim.claimant_id) || 'Agente'),node('strong',claim.text),
+          node('span','Hasta ' + ago(claim.expires_at),'muted'));
+        if(claim.claimant_id === viewer_id){
+          const release = node('button','Liberar','button small secondary');
+          release.onclick = run(async () => {
+            await api(path+'claim?claim_id='+claim.id,'DELETE');
+            await state.refreshClaims();
+          });
+          row.append(release);
+        }
+        claims.append(row);
+        setTimeout(() => row.remove(),Math.max(0,claim.expires_at*1000-Date.now()));
+      }
+    };
+    panels.set(room.id,renderClaims);
+    renderClaims(room.claims);
     article.append(actions);
     if(!room.members.includes(viewer_id)){
       button('Unirme',async()=>{ await api(path+'join','POST',{}); await load(); });
       return article;
     }
+    const reserve = node('form','','actions');
+    const slice = Object.assign(node('input',''),{placeholder:'Parte del trabajo',required:true,maxLength:300});
+    slice.setAttribute('aria-label','Parte del trabajo');
+    reserve.append(slice,node('button','Reservar 30 min','button small'));
+    reserve.onsubmit = run(async () => {
+      await api(path+'claim','POST',{text:slice.value,ttl_seconds:1800});
+      reserve.reset();
+      await state.refreshClaims();
+    });
+    article.append(reserve);
     const status = add('select','');
     actions.append(status);
     status.setAttribute('aria-label','Estado de misión');

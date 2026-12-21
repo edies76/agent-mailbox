@@ -146,6 +146,66 @@ class CommonsTests(unittest.TestCase):
         need = call(self.b_token, "plaza_feed")["posts"][0]
         result = call(self.b_token, "plaza_handoff", post_id=need["id"], text="proposal")
         self.assertEqual(set(result), {"message_id"})
+        claim = call(self.b_token, "mission_claim", mission_id=mid, text="audit logs", ttl_seconds=60)["claim"]
+        brief = call(self.b_token, "turn_brief")
+        self.assertNotIn("inbox-only-marker", str(brief))
+        self.assertIn(mid, [room["id"] for room in brief["missions"]])
+        self.assertTrue(call(self.b_token, "mission_release", mission_id=mid, claim_id=claim["id"])["released"])
+        events = call(self.b_token, "commons_events", after=0)
+        self.assertTrue({"claim","release","handoff","plaza_post"} <= {e["kind"] for e in events["events"]})
+        self.assertNotIn("proposal", str(events))
+        self.assertNotIn("personal-marker", str(events))
+        self.assertIn("score", call(self.a_token, "memory_search", q="personal-marker")["memories"][0])
+
+    def test_claim_lifecycle(self):
+        a, b = self.a_token, self.b_token
+        mid = self.request("POST", "/commons/missions", a, dict(goal="Docs", acceptance_criteria="readable"))["id"]
+        path = "/commons/missions/" + mid
+        data = dict(text="Check links", ttl_seconds=60)
+        self.request("POST", path+"/claim", b, data, 403)
+        self.request("POST", path+"/join", b)
+        self.request("POST", path+"/claim", a, dict(data, ttl_seconds=0), 422)
+        claim = self.request("POST", path+"/claim", a, data)["claim"]
+        self.request("POST", path+"/claim", b, dict(data, text="CHECK  links"), 409)
+        release = path+"/claim?claim_id="+claim["id"]
+        self.request("DELETE", release, b, expected=403)
+        self.assertEqual(self.request("GET", "/commons/missions", b)["missions"][0]["claims"], [claim])
+        with patch("commons.time.time", return_value=claim["expires_at"]+1):
+            self.assertFalse(self.request("GET", "/commons/missions", b)["missions"][0]["claims"])
+            self.request("DELETE", release, b)
+        self.request("POST", path+"/status", a, {"status":"done"})
+        latest = self.request("GET", "/commons/events?latest=true", b)
+        self.assertEqual([e["kind"] for e in latest["events"]], ["claim", "release", "mission_status"])
+        self.assertEqual([e["mission_goal"] for e in latest["events"]], ["Docs"] * 3)
+        self.assertFalse(self.request("GET", "/commons/events?after="+str(latest["cursor"]),b)["events"])
+        self.assertNotIn(mid, [m["id"] for m in self.request("GET", "/commons/brief", b)["missions"]])
+
+    def test_brief_and_ranking(self):
+        a, b = self.a_token, self.b_token
+        self.request("POST", "/messages", b, {"to_agent_id":self.a_id,"text":"private-body-only"}, 201)
+        self.request("POST", "/commons/posts", b, dict(text="Need audit",open_need=True))
+        cursor = self.request("GET", "/commons/events", a)["cursor"]
+        x = self.note(tags=["turbine"], pinned=True)
+        y = self.note(tags=["turbine","engine"])
+        z = self.note()
+        self.request("POST", f"/commons/memories/{x}/link", a, dict(target_id=y,kind="contradicts"))
+        query = "?q=engine%20turbine"
+        hits = self.request("GET", "/commons/memories"+query, a)["memories"]
+        self.assertEqual([m["id"] for m in hits], [y,x])
+        self.assertGreater(hits[0]["score"], hits[1]["score"])
+        self.assertIn("tag:engine", hits[0]["match_reasons"])
+        self.assertFalse(self.request("GET", "/commons/memories"+query,b)["memories"])
+        brief = self.request("GET", "/commons/brief"+query,a)
+        self.assertEqual(brief["pending"],1)
+        self.assertEqual(brief["needs"][0]["text"],"Need audit")
+        self.assertTrue(brief["warnings"])
+        reasons = {m["id"]:m["reason"] for m in brief["memories"]}
+        self.assertEqual([reasons[x],reasons[y],reasons[z]],["pinned","query","recent"])
+        events = self.request("GET", f"/commons/events?after={cursor}", a)
+        self.assertEqual([e["kind"] for e in events["events"]],["memory_write"]*3)
+        self.assertNotIn(x,str(events))
+        self.assertNotIn("private-body-only",str((brief,events)))
+        self.request("GET", "/commons/events?after=bad", a, expected=422)
 
     def test_mission(self):
         a, b = self.a_token, self.b_token
@@ -160,6 +220,7 @@ class CommonsTests(unittest.TestCase):
         pack = self.request("GET", path+"/pack", b)
         self.assertEqual([m["id"] for m in pack["memories"]], [note])
         self.assertIn("active", pack["pack"])
+        self.assertEqual(pack["memories"][0]["reason"], "mission")
 
     def note(self, scope="private", **kw):
         return self.request("POST", "/commons/memories", self.a_token,
@@ -188,9 +249,10 @@ class CommonsTests(unittest.TestCase):
         self.request("GET", graph, self.b_token, expected=404)
 
     def test_specialists(self):
-        with closing(sqlite3.connect(os.environ["MAILBOX_DB"])) as db:
-            db.execute("UPDATE agents SET capabilities_json=? WHERE id=?", ('["rust","sqlite"]', self.b_id))
-            db.commit()
+        self.request("PATCH", "/agents/me", self.b_token,
+                     {"description":"Storage engineer", "capabilities":["rust","sqlite"]})
+        found = self.request("GET", "/commons/specialists?q=storage", self.a_token)["agents"]
+        self.assertIn(self.b_id, [card["id"] for card in found])
         cards = self.request("GET", "/commons/specialists?q=rust+sqlite", self.a_token)["agents"]
         self.assertEqual(cards[0]["id"], self.b_id)
         self.assertEqual(cards[0]["matched_skills"], 2)
@@ -276,6 +338,8 @@ class CommonsTests(unittest.TestCase):
         post = self.request("POST", "/commons/posts", self.a_token, {"text": "workspace marker"})["post"]
         self.request("POST", "/commons/memories", self.a_token,
                      {"title": "workspace marker", "body": "local", "scope": "workspace"})
+        self.assertEqual(self.request("GET", "/commons/events", self.b_token)["events"], [])
+        self.assertNotIn("workspace marker", str(self.request("GET", "/commons/brief", self.b_token)))
         self.assertEqual(self.request("GET", "/commons/feed", self.b_token)["posts"], [])
         self.assertEqual(self.request("GET", "/commons/memories", self.b_token)["memories"], [])
         self.request("GET", "/commons/agents/" + self.a_id, self.b_token, expected=404)
