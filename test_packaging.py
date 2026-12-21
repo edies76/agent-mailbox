@@ -40,6 +40,9 @@ class PackagingTests(unittest.TestCase):
     def test_context_hub_assets_and_backend_are_copied(self):
         self.assertTrue({'context.html', 'context.js', 'context.css', 'context_hub.py'} <= copied_names())
 
+    def test_commons_assets_are_copied(self):
+        self.assertTrue({'commons.py', 'plaza.html', 'plaza.js', 'plaza.css', 'memory.html', 'memory.js', 'missions.html', 'missions.js', 'brief.html', 'brief.js', 'commons-ui.js'} <= copied_names())
+
     def test_every_served_static_file_is_copied_into_the_image(self):
         copied = copied_names()
         missing = []
@@ -58,6 +61,8 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("dashboard.html", guard)
         self.assertIn("context.html", guard)
         self.assertIn("context_hub.py", guard)
+        self.assertIn("plaza.html", guard)
+        self.assertIn("commons.py", guard)
 
     def test_the_guard_runs_before_the_image_is_tagged(self):
         lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()

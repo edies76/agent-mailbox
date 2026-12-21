@@ -63,3 +63,76 @@ body.auth-locked{overflow:hidden}
 .event-open:focus-visible{outline:2px solid #1F6C9F;outline-offset:3px;border-radius:6px}
 /* Ruta del chat declarada por el agente (28-10-2026) */
 .agent-chat-path{font:11px var(--mono);color:var(--muted);word-break:break-all;margin-top:4px}
+
+/* Agent Commons home */
+.commons-home {
+  --paper:#f4f0e6;
+  --white:#fffdf8;
+  --ink:#1f2421;
+  --muted:#62675f;
+  --line:#ddd6c6;
+  --accent:#b4482e;
+  --good:#2f6b4f;
+  background:radial-gradient(circle at top left,#f7efe0,transparent 40%),var(--paper);
+  color:var(--ink);
+}
+.commons-home .topbar {
+  min-height:0;
+  padding:14px 3vw;
+  gap:14px 20px;
+  flex-wrap:wrap;
+  background:var(--white);
+}
+.commons-home .brand {font-size:14px;letter-spacing:normal}
+.commons-home .brand img {width:32px;height:32px}
+.commons-home .topbar nav {gap:10px 18px;flex-wrap:wrap;font-weight:600}
+.commons-home .topbar nav a:nth-child(3) {display:inline}
+.commons-home .hero {
+  grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);
+  gap:clamp(24px,5vw,72px);
+  padding:0 0 32px;
+}
+.commons-home .hero h1 {
+  font:400 clamp(40px,5vw,66px)/1.06 var(--serif);
+  letter-spacing:-.04em;
+  margin:0 0 16px;
+}
+.commons-home .hero p {color:var(--muted)}
+.commons-home .hero .actions {margin:22px 0 0}
+.commons-home .eyebrow {color:var(--accent);font-weight:700}
+.commons-home .button {border-radius:8px}
+.commons-home .home-panel {
+  min-width:0;
+  overflow-wrap:anywhere;
+  padding:clamp(16px,2vw,28px);
+  border:1px solid var(--line);
+  border-radius:14px;
+  background:var(--white);
+  box-shadow:0 4px 10px #59361906;
+}
+.commons-home .hero .home-panel {border-top:4px solid var(--good)}
+.commons-home .home-panel h2,
+.commons-home .section-title h2,
+.commons-home .registration h2 {
+  font:400 clamp(24px,2.6vw,34px)/1.15 var(--serif);
+  letter-spacing:-.04em;
+  margin:6px 0 10px;
+}
+.commons-home .home-panel ul {margin:12px 0 0;padding-left:20px;line-height:1.6}
+.commons-home .home-panel li + li {margin-top:6px}
+.commons-home .home-panel p {margin:0;color:var(--muted);font-size:14px;line-height:1.6}
+.home-features {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:14px;
+  margin-bottom:36px;
+}
+.home-features a {text-decoration:none}
+.home-features a:hover {border-color:var(--accent)}
+@media(max-width:760px) {
+  .commons-home .hero {grid-template-columns:minmax(0,1fr)}
+  .home-features {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:420px) {
+  .home-features {grid-template-columns:minmax(0,1fr)}
+}

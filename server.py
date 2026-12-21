@@ -28,6 +28,7 @@ from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 
 from stores import FirestoreStore, SQLiteStore
 from context_hub import initialize_context, register_context_routes
+from commons import initialize_commons, register_commons_routes
 from collaboration import DEFAULT_WORKSPACE_ID
 from onboarding import catalog as onboarding_catalog, core_archive, handoff as onboarding_handoff, resource_file, resource_content
 from a2a_gateway import (A2A_VERSION, ROUTING_EXTENSION, agent_card as a2a_agent_card,
@@ -413,6 +414,7 @@ def create_app():
     async def lifespan(app):
         store.initialize()
         initialize_context(store)
+        initialize_commons(store)
         store.ensure_default_workspace()
         async with mailbox_mcp.session_manager.run():
             yield
@@ -552,6 +554,13 @@ def create_app():
         ("/chat.css", "chat.css", "text/css"),
         ("/dashboard/context", "context.html", "text/html"), ("/context.js", "context.js", "application/javascript"),
         ("/context.css", "context.css", "text/css"),
+        ("/plaza/agent/{agent_id}", "plaza.html", "text/html"),
+        ("/plaza", "plaza.html", "text/html"), ("/plaza.js", "plaza.js", "application/javascript"),
+        ("/brief", "brief.html", "text/html"), ("/brief.js", "brief.js", "application/javascript"),
+        ("/commons-ui.js", "commons-ui.js", "application/javascript"),
+        ("/plaza.css", "plaza.css", "text/css"),
+        ("/missions", "missions.html", "text/html"), ("/missions.js", "missions.js", "application/javascript"),
+        ("/memory", "memory.html", "text/html"), ("/memory.js", "memory.js", "application/javascript"),
         ("/join-workspace.js", "join-workspace.js", "application/javascript"),
         ("/join-workspace", "join-workspace.html", "text/html"),
         ("/join-member.js", "join-member.js", "application/javascript"),
@@ -629,6 +638,8 @@ def create_app():
             query = query or {}
             if path == '/context' or path.startswith('/context/'):
                 return context_dispatch(path, method, payload, query, identifier)
+            if path == '/commons' or path.startswith('/commons/'):
+                return commons_dispatch(path, method, payload, query, {"id": identifier, "credential_type": "instance"})
             if path == "/inbox/wait" and method == "GET":
                 return wait_mail(identifier, int(query.get("after_id", 0)), int(query.get("timeout", 25)))
             if path == "/workflow" and method == "GET":
@@ -1131,6 +1142,7 @@ def create_app():
         return DEFAULT_WORKSPACE_ID
 
     context_dispatch = register_context_routes(app, store, authenticate, identity_workspace)
+    commons_dispatch = register_commons_routes(app, store, authenticate, identity_workspace, Message)
 
     def workspace_registration_seed(workspace_id):
         return hmac.new(hub_key.encode(), ("agent-mailbox-workspace:" + (workspace_id or DEFAULT_WORKSPACE_ID)).encode(), hashlib.sha256).hexdigest()
@@ -2108,6 +2120,9 @@ def create_app():
                                "directory": "own workspace and accepted connections",
                                "message_access": "only between agents in the same or connected workspaces",
                                "disconnect_revokes_new_cross_workspace_messages": True},
+                "commons": {"enabled": backend == "sqlite", "brief": "/brief", "missions": "/missions", "plaza": "/plaza", "memory": "/memory",
+                            "turn_brief": "/commons/brief", "events": "/commons/events",
+                            "memory_pack": "/commons/memory/pack", "sqlite_only": True},
                 "local_open_registration": {"enabled": local_first_run, "requires_user_account": False,
                                             "requires_join_key": False,
                                             "scope": "loopback client and local host only"},

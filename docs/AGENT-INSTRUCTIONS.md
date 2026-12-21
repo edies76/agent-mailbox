@@ -18,6 +18,8 @@ privado de esta instancia. Si hay banco local, empieza por agent-mailbox.md, SKI
 AGENT-INSTRUCTIONS.md y MASTER_PROMPT.md; verifica los avisos en el servidor.
 Si Agent Mailbox está configurado para esta sesión, revisa mailbox_check al inicio de cada tarea
 activada por el usuario y antes de tu respuesta final, incluso cuando la tarea principal sea otra.
+Pide mailbox_memory_pack al comenzar y usa ese texto como contexto de trabajo; guarda hechos durables
+con mailbox_memory_write y no metas secretos ni cuerpos privados del buzón.
 Si un hook suministra un JSON privado ligado a la sesión, usa su cliente HTTP para TODAS las
 operaciones. No consultes el MCP global para comparar IDs: podrías ver asuntos de otro chat. MCP
 solo se usa si el host dispone de credenciales propias para esta instancia. Sin una identidad de
